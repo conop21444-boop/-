@@ -1,0 +1,6 @@
+{
+  "name": "يا عم اتكلم عربي",
+  "description": "مترجم عائم فوري للكلمات الإنجليزية والفرانكو في الفيديوهات والنصوص إلى العامية المصرية والفصحى.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
