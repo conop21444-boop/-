@@ -325,6 +325,19 @@ class CaptureOverlayService : Service() {
                     )
                 }
                 try {
+                    if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                        FirebaseApp.initializeApp(applicationContext)
+                    }
+                    if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                        OverlayStateBus.update {
+                            it.copy(
+                                isTranslating = false,
+                                lastError = "ملف google-services.json ناقص من نسخة البناء — ارفع المشروع كامل على GitHub",
+                                lastReplySummary = "Firebase غير مهيأ"
+                            )
+                        }
+                        continue
+                    }
                     val words = geminiService.translateAudioChunk(wavBytes)
                     // Only display in the floating circle/toast if user is still on the same video session
                     val currentSessionNum = OverlayStateBus.state.value.videoSessionNumber
@@ -602,6 +615,7 @@ class CaptureOverlayService : Service() {
         val msg = e.localizedMessage.orEmpty()
         val lower = msg.lowercase()
         return when {
+            "firebaseapp is not initialized" in lower -> "ملف google-services.json ناقص من نسخة البناء"
             "429" in msg || "quota" in lower -> "ضغط مؤقت (429)، استنى ثواني"
             "403" in msg || "app check" in lower -> "خطأ تحقق Gemini (403)"
             "timeout" in lower -> "انتهى وقت الرد من Gemini"

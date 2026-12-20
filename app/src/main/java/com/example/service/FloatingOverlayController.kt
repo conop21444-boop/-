@@ -300,7 +300,7 @@ class FloatingOverlayController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(42)
+            y = dp(108)
         }
 
         toastOverlayView = wrapper
