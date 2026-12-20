@@ -25,23 +25,45 @@ jobs:
           java-version: "21"
           cache: gradle
 
+      - name: Check project files and fix line endings
+        run: |
+          if [ ! -f "settings.gradle.kts" ] && [ ! -f "settings.gradle" ]; then
+            echo "::error::Missing settings.gradle.kts in repository root. Make sure all Android project files were pushed to GitHub."
+            ls -la
+            exit 1
+          fi
+          if [ ! -f "app/build.gradle.kts" ] && [ ! -f "app/build.gradle" ]; then
+            echo "::error::Missing app/build.gradle.kts in repository."
+            ls -la
+            exit 1
+          fi
+          if [ -f "gradlew" ]; then
+            sed -i 's/\r$//' gradlew
+            chmod +x gradlew
+          fi
+
       - name: Accept Android SDK licenses
         run: |
-          if [ -z "$ANDROID_HOME" ] && [ -n "$ANDROID_SDK_ROOT" ]; then
-            echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
-            ANDROID_HOME="$ANDROID_SDK_ROOT"
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ] && [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMGR="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
-          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDKMGR" ]; then
+          if [ -n "$SDKMGR" ]; then
             yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          else
+            echo "Warning: sdkmanager not found at $SDK_DIR"
           fi
 
       - name: Ensure debug keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
+            if [ -f debug.keystore.base64 ] && tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
+              echo "Decoded debug.keystore from debug.keystore.base64"
             else
+              rm -f debug.keystore
               keytool -genkeypair -v \
                 -keystore debug.keystore \
                 -storepass android \
@@ -56,8 +78,16 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          set -o pipefail
+          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            echo "Gradle wrapper incomplete — downloading Gradle 9.3.1 temporarily"
+            curl -sSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
+            /tmp/gradle-dist/gradle-9.3.1/bin/gradle assembleDebug --no-daemon --stacktrace
+          fi
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload app-debug.apk artifact
         uses: actions/upload-artifact@v6
