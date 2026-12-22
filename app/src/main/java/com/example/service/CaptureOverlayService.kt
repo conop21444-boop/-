@@ -17,6 +17,8 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -338,6 +340,16 @@ class CaptureOverlayService : Service() {
                         }
                         continue
                     }
+                    if (!hasInternetConnection()) {
+                        OverlayStateBus.update {
+                            it.copy(
+                                isTranslating = false,
+                                lastError = "مفيش اتصال بالإنترنت — راجع الواي فاي أو الداتا",
+                                lastReplySummary = "مفيش إنترنت"
+                            )
+                        }
+                        continue
+                    }
                     val words = geminiService.translateAudioChunk(wavBytes)
                     // Only display in the floating circle/toast if user is still on the same video session
                     val currentSessionNum = OverlayStateBus.state.value.videoSessionNumber
@@ -353,11 +365,12 @@ class CaptureOverlayService : Service() {
                             )
                         }
                     }
+                    val modelTag = geminiService.lastModelLabel
                     OverlayStateBus.update {
                         it.copy(
                             isTranslating = false,
                             lastError = null,
-                            lastReplySummary = if (words.isEmpty()) "مفيش مصطلحات إنجليزي في المقطع" else "لقط ${words.size} مصطلح",
+                            lastReplySummary = if (words.isEmpty()) "مفيش مصطلحات إنجليزي ($modelTag)" else "لقط ${words.size} مصطلح ($modelTag)",
                             statusText = getString(R.string.overlay_status_listening)
                         )
                     }
@@ -397,6 +410,12 @@ class CaptureOverlayService : Service() {
                     mp.registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
                 }
                 mp
+            } catch (e: SecurityException) {
+                Log.e(TAG, "MediaProjection expired or revoked", e)
+                OverlayStateBus.update {
+                    it.copy(lastError = "انتهت صلاحية التقاط الصوت — اضغط ابدأ تاني.")
+                }
+                return@launch
             } catch (e: Exception) {
                 Log.e(TAG, "MediaProjection setup failed", e)
                 OverlayStateBus.update {
@@ -619,10 +638,24 @@ class CaptureOverlayService : Service() {
         return when {
             "firebaseapp is not initialized" in lower -> "ملف google-services.json ناقص من نسخة البناء"
             "429" in msg || "quota" in lower -> "ضغط مؤقت (429)، استنى ثواني"
-            "403" in msg || "app check" in lower -> "خطأ تحقق Gemini (403)"
+            "403" in msg || "app check" in lower || "attestation" in lower -> {
+                val hint = msg.replace(Regex("\\s+"), " ").take(42)
+                "خطأ تحقق (403): $hint"
+            }
             "timeout" in lower -> "انتهى وقت الرد من Gemini"
             "unable to resolve host" in lower || "network" in lower -> "مفيش اتصال بالإنترنت"
             else -> "خطأ: ${e.javaClass.simpleName} ${msg.take(48)}".trim()
+        }
+    }
+
+    private fun hasInternetConnection(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
         }
     }
 

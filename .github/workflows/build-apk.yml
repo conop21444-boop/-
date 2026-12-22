@@ -56,6 +56,10 @@ jobs:
             exit 1
           fi
           python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for c in d.get("client",[])), "package_name com.aistudio.etkalemarabi.kmvxqr not found in google-services.json"'
+          if [ ! -s "app/src/main/res/values/firebase_applet_config.xml" ] || ! grep -q "recaptcha_site_key" "app/src/main/res/values/firebase_applet_config.xml"; then
+            echo "::error::Missing recaptcha_site_key in app/src/main/res/values/firebase_applet_config.xml!"
+            exit 1
+          fi
           if [ -f "gradlew" ]; then
             sed -i 's/\r$//' gradlew
             chmod +x gradlew
@@ -76,7 +80,7 @@ jobs:
             echo "Warning: sdkmanager not found at $SDK_DIR"
           fi
 
-      - name: Ensure debug keystore exists
+      - name: Prepare signing keystores
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ] && tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
@@ -94,28 +98,41 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          rm -f /tmp/ci-upload.jks
+          cp debug.keystore /tmp/ci-upload.jks
+          keytool -changealias \
+            -keystore /tmp/ci-upload.jks \
+            -storepass android \
+            -alias androiddebugkey \
+            -destalias upload \
+            -keypass android
+          echo "Prepared /tmp/ci-upload.jks (same signature as debug.keystore, alias upload)"
 
-      - name: Build Debug APK
+      - name: Build Release APK (uses real App Check reCAPTCHA)
+        env:
+          KEYSTORE_PATH: /tmp/ci-upload.jks
+          STORE_PASSWORD: android
+          KEY_PASSWORD: android
         run: |
           set -o pipefail
           if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            ./gradlew assembleRelease --no-daemon --stacktrace
           else
             echo "Gradle wrapper incomplete — downloading Gradle 9.3.1 temporarily"
             curl -sSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
             unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
-            /tmp/gradle-dist/gradle-9.3.1/bin/gradle assembleDebug --no-daemon --stacktrace
+            /tmp/gradle-dist/gradle-9.3.1/bin/gradle assembleRelease --no-daemon --stacktrace
           fi
-          if [ ! -s "app/build/generated/res/processDebugGoogleServices/values/values.xml" ]; then
-            echo "::error::google-services plugin did not generate Firebase values.xml."
+          if [ ! -s "app/build/generated/res/processReleaseGoogleServices/values/values.xml" ]; then
+            echo "::error::google-services plugin did not generate Firebase values.xml for release build."
             exit 1
           fi
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/release/app-release.apk
 
-      - name: Upload app-debug.apk artifact
+      - name: Upload app-release.apk artifact
         uses: actions/upload-artifact@v6
         with:
-          name: app-debug.apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ya-am-etkalem-arabi-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30

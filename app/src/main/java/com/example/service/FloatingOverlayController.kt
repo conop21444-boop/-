@@ -105,6 +105,7 @@ class FloatingOverlayController(
             isShowing = true
         } catch (e: Exception) {
             Log.e(TAG, "Unable to attach overlay windows", e)
+            hide()
         }
     }
 
@@ -225,8 +226,11 @@ class FloatingOverlayController(
                     val dx = (event.rawX - initialTouchX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
                     if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
-                    params.x = (initialX - dx).coerceAtLeast(0)
-                    params.y = (initialY + dy).coerceAtLeast(dp(40))
+                    val dm = context.resources.displayMetrics
+                    val maxX = (dm.widthPixels - dp(62)).coerceAtLeast(0)
+                    val maxY = (dm.heightPixels - dp(110)).coerceAtLeast(dp(40))
+                    params.x = (initialX - dx).coerceIn(0, maxX)
+                    params.y = (initialY + dy).coerceIn(dp(40), maxY)
                     try {
                         windowManager.updateViewLayout(wrapper, params)
                     } catch (_: Exception) {
