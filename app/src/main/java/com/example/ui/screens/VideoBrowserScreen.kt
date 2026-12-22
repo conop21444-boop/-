@@ -361,8 +361,9 @@ fun VideoBrowserScreen(
                         val barText = when {
                             overlayState.lastError != null -> overlayState.lastError
                             overlayState.isRunning && overlayState.isTranslating -> "بيترجم ويشرح..."
+                            overlayState.isRunning && overlayState.lastReplySummary.isNotBlank() -> overlayState.lastReplySummary
                             overlayState.isRunning ->
-                                "صوت: ${overlayState.lastRmsValue} • اتبعت: ${overlayState.chunksSent}" +
+                                "بيسمع... (صوت: ${overlayState.lastRmsValue})" +
                                     if (overlayState.captureFormatLabel.isNotBlank()) " • ${overlayState.captureFormatLabel}" else ""
                             else -> "المتصفح الداخلي — بيسمع الصوت مضمون 100%"
                         }

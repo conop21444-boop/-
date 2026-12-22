@@ -15,20 +15,20 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class AppSettings(
     val defaultDialect: DisplayDialect = DisplayDialect.BALADI,
-    val vadSensitivity: Int = 5, // 1 (strictest) .. 5 (ultra sensitive)
+    val vadSensitivity: Int = 3, // 1 (strictest) .. 5 (sensitive for quiet videos)
     val themeMode: String = "system", // system | light | dark
     val hasCompletedOnboarding: Boolean = false
 ) {
     /**
-     * Converts sensitivity level (1..5) to 16-bit PCM RMS threshold.
-     * Level 5 catches very soft, whispered, or muffled speech inside videos.
+     * Converts sensitivity level (1..5) to high-passed 16-bit PCM RMS threshold.
+     * Calibrated for clean digital internal YouTube playback so silence/hiss never floods Gemini.
      */
     fun vadRmsThreshold(): Double = when (vadSensitivity.coerceIn(1, 5)) {
-        1 -> 180.0
-        2 -> 110.0
-        3 -> 60.0
-        4 -> 28.0
-        else -> 12.0
+        1 -> 450.0
+        2 -> 320.0
+        3 -> 200.0
+        4 -> 125.0
+        else -> 75.0
     }
 }
 
@@ -43,7 +43,7 @@ class SettingsRepository(private val context: Context) {
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
             defaultDialect = DisplayDialect.fromKey(prefs[Keys.DEFAULT_DIALECT] ?: "baladi"),
-            vadSensitivity = (prefs[Keys.VAD_SENSITIVITY] ?: 5).coerceIn(1, 5),
+            vadSensitivity = (prefs[Keys.VAD_SENSITIVITY] ?: 3).coerceIn(1, 5),
             themeMode = prefs[Keys.THEME_MODE] ?: "system",
             hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false
         )

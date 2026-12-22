@@ -74,4 +74,71 @@ class PcmWavEncoderTest {
         val keptSilent = PcmWavEncoder.normalizeAndBoostSpeech(silence)
         assertEquals(5.toShort(), keptSilent[1])
     }
+
+    @Test
+    fun `anti-aliased resampler reduces high-frequency hiss and keeps exact output length`() {
+        // 20 kHz sine-like alternating signal at 48 kHz should be heavily attenuated by low-pass anti-aliasing
+        val input48k = ShortArray(4800) { if (it % 2 == 0) 10000 else -10000 }
+        val out16k = PcmWavEncoder.resampleTo16kAntiAliased(input48k, input48k.size, 48000)
+        assertEquals(1600, out16k.size)
+        assertTrue(PcmWavEncoder.computeRms(out16k) < 4000.0)
+    }
+
+    @Test
+    fun `high-pass filter strips DC offset and low rumble`() {
+        val dcSignal = ShortArray(4800) { 12000 }
+        val filtered = PcmWavEncoder.removeDcAndHighPass(dcSignal, dcSignal.size, 48000)
+        assertTrue(PcmWavEncoder.computeRms(filtered) < 50.0)
+    }
+
+    @Test
+    fun `prepareSpeechAudio gently boosts quiet speech max 3_5x and ignores loud or silent clips`() {
+        // Quiet 1 kHz-ish speech at 48 kHz
+        val quiet = ShortArray(4800) { (1200.0 * kotlin.math.sin(2.0 * Math.PI * 1000.0 * it / 48000.0)).toInt().toShort() }
+        val preparedQuiet = PcmWavEncoder.prepareSpeechAudio(quiet, quiet.size, 48000)
+        val gainRatio = PcmWavEncoder.computeRms(preparedQuiet) / PcmWavEncoder.computeRms(quiet)
+        assertTrue("Expected gentle boost between 1.5x and 3.6x, got $gainRatio", gainRatio in 1.5..3.6)
+
+        // Silence stays quiet (not blasted 16x into noise!)
+        val noiseFloor = ShortArray(4800) { if (it % 2 == 0) 20 else -20 }
+        val preparedNoise = PcmWavEncoder.prepareSpeechAudio(noiseFloor, noiseFloor.size, 48000)
+        assertTrue(PcmWavEncoder.computePeak(preparedNoise) <= 40)
+
+        // Already-loud audio is not boosted/distorted
+        val loud = ShortArray(4800) { (22000.0 * kotlin.math.sin(2.0 * Math.PI * 1000.0 * it / 48000.0)).toInt().toShort() }
+        val preparedLoud = PcmWavEncoder.prepareSpeechAudio(loud, loud.size, 48000)
+        assertTrue(PcmWavEncoder.computePeak(preparedLoud) <= 23000)
+    }
+
+    @Test
+    fun `trimEdgeSilence removes long dead silence while preserving natural edge padding`() {
+        val sampleRate = 16000
+        val samples = ShortArray(sampleRate * 2) // 2s total: 0.7s silence + 0.6s speech + 0.7s silence
+        for (i in (sampleRate * 0.7).toInt() until (sampleRate * 1.3).toInt()) {
+            samples[i] = (4000.0 * kotlin.math.sin(2.0 * Math.PI * 800.0 * i / sampleRate)).toInt().toShort()
+        }
+        val trimmed = PcmWavEncoder.trimEdgeSilence(samples, samples.size, sampleRate, silenceRmsThreshold = 80.0, paddingMs = 120)
+        assertTrue("Expected trimmed length (~13440) < 16000, got ${trimmed.size}", trimmed.size in 12000..16000)
+    }
+
+    @Test
+    fun `zeroCrossingRate and AdaptiveNoiseFloor separate speech from hiss and steady music`() {
+        val speechLike = ShortArray(1600) { (2000.0 * kotlin.math.sin(2.0 * Math.PI * 600.0 * it / 16000.0)).toInt().toShort() }
+        val hissLike = ShortArray(1600) { if (it % 2 == 0) 2000 else -2000 }
+        val zcrSpeech = PcmWavEncoder.computeZeroCrossingRate(speechLike)
+        val zcrHiss = PcmWavEncoder.computeZeroCrossingRate(hissLike)
+        assertTrue("Speech ZCR should be moderate, got $zcrSpeech", zcrSpeech in 0.02..0.25)
+        assertTrue("Hiss ZCR should be very high, got $zcrHiss", zcrHiss > 0.8)
+
+        val floor = com.example.media.AdaptiveNoiseFloor(initialFloor = 45.0)
+        // Steady background music raises floor slightly without firing speech when below threshold
+        repeat(20) {
+            floor.classifySpeechFrame(speechBandRms = 140.0, peak = 280, zcr = 0.08, userBaseThreshold = 200.0)
+        }
+        assertTrue("Floor should adapt above initial 45, got ${floor.floorRms}", floor.floorRms > 80.0)
+        // Clear speech well above music triggers true
+        assertTrue(floor.classifySpeechFrame(speechBandRms = 600.0, peak = 1800, zcr = 0.08, userBaseThreshold = 200.0))
+        // Pure hiss fails ZCR gate even when loud
+        assertTrue(!floor.classifySpeechFrame(speechBandRms = 1200.0, peak = 2800, zcr = 0.90, userBaseThreshold = 200.0))
+    }
 }
