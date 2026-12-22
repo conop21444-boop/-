@@ -637,15 +637,13 @@ class FloatingOverlayController(
 
         val panelSig = buildString {
             append(state.displayDialect.storageKey)
-            append('|').append(state.videoSessionNumber)
-            append('|').append(state.detectedTopic).append('|')
+            append('|').append(state.videoSessionNumber).append('|')
             state.sessionWords.forEach { append(it.id).append(',') }
         }
         if (panelSig == lastPanelSignature) return
         lastPanelSignature = panelSig
 
-        val topicSuffix = if (state.detectedTopic.isNotBlank()) " • ${state.detectedTopic}" else ""
-        panelTitleView?.text = "${context.getString(R.string.overlay_panel_title)} (${state.sessionWords.size})$topicSuffix"
+        panelTitleView?.text = "${context.getString(R.string.overlay_panel_title)} (${state.sessionWords.size})"
 
         val listContainer = panelListContainer ?: return
         listContainer.removeAllViews()

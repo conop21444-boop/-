@@ -138,34 +138,13 @@ class AppDatabaseAndOverlayTest {
 
         val empty = service.parseWordsJson("""{"words":[]}""")
         assertTrue(empty.isEmpty())
-
-        val groundedRaw = """
-            {
-              "heardText": "لازم نحافظ على الـ Margin عالي",
-              "topic": "بيزنس واستثمار",
-              "words": [
-                {
-                  "englishWord": "Margin",
-                  "spokenForm": "Margin",
-                  "confidence": "high",
-                  "baladiMeaning": "هامش الربح",
-                  "fushaMeaning": "هامش الربح",
-                  "simpleExplanation": "الفرق بين البيع والتكلفة."
-                }
-              ]
-            }
-        """.trimIndent()
-        val grounded = service.parseResponseJson(groundedRaw)
-        assertEquals("بيزنس واستثمار", grounded.topic)
-        assertEquals(1, grounded.candidates.size)
-        assertEquals("high", grounded.candidates.first().confidence)
     }
 
     @Test
     fun `overlay toast expires after 5s while circle panel keeps full video session until reset`() {
-        assertEquals(3, AppSettings().vadSensitivity)
+        assertEquals(5, AppSettings().vadSensitivity)
         val thresholds = (1..5).map { AppSettings(vadSensitivity = it).vadRmsThreshold() }
-        assertEquals(listOf(450.0, 320.0, 200.0, 125.0, 75.0), thresholds)
+        assertEquals(listOf(180.0, 110.0, 60.0, 28.0, 12.0), thresholds)
 
         val t0 = 10_000L
         val words = (1..5).map { i ->

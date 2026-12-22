@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.concurrent.atomic.AtomicLong
 
 const val TOAST_DISPLAY_DURATION_MS = 5000L
 
@@ -33,13 +32,12 @@ data class OverlayRuntimeState(
     val statusText: String = "",
     val lastError: String? = null,
     val videoSessionNumber: Int = 1,
-    val detectedTopic: String = "",
     val toastTags: List<OverlayWordTag> = emptyList(),
     val sessionWords: List<OverlayWordTag> = emptyList()
 )
 
 object OverlayStateBus {
-    private val nextTagId = AtomicLong(1L)
+    private var nextTagId = 1L
 
     private val _state = MutableStateFlow(OverlayRuntimeState())
     val state: StateFlow<OverlayRuntimeState> = _state.asStateFlow()
@@ -60,7 +58,7 @@ object OverlayStateBus {
                 if (existingSessionKeys.add(key)) {
                     newForSession.add(
                         OverlayWordTag(
-                            id = nextTagId.getAndIncrement(),
+                            id = nextTagId++,
                             word = word,
                             addedAtMs = nowMs
                         )
@@ -102,7 +100,6 @@ object OverlayStateBus {
             }
             current.copy(
                 videoSessionNumber = current.videoSessionNumber + 1,
-                detectedTopic = "",
                 toastTags = emptyList(),
                 sessionWords = emptyList(),
                 lastError = null
@@ -138,7 +135,6 @@ object OverlayStateBus {
                 speechDetected = false,
                 isTranslating = false,
                 toastTags = emptyList(),
-                detectedTopic = "",
                 statusText = ""
             )
         }
