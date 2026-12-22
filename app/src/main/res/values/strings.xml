@@ -5,6 +5,7 @@
     <string name="nav_home">الرئيسية</string>
     <string name="nav_history">أهم الكلمات</string>
     <string name="nav_settings">الإعدادات</string>
+    <string name="nav_developer">عن المطور</string>
 
     <!-- Notifications -->
     <string name="notif_channel_name">الاستماع لصوت الفيديو</string>
@@ -33,11 +34,11 @@
     <string name="overlay_panel_empty">لسه مفيش مصطلحات اتلقطت في الفيديو ده.\nأول ما يتقال أي مصطلح إنجليزي هيظهر هنا بالشرح والمقصد.</string>
 
     <!-- Home -->
-    <string name="home_hero_subtitle">افتح أي فيديو على أي موقع سوشيال ميديا، وهيطلعلك كل مصطلح 5 ثواني وتلاقيه مشروح جوه الدائرة.</string>
+    <string name="home_hero_subtitle">افتح يوتيوب من هنا، وأي كلمة إنجليزي هتطلعلك 5 ثواني وتلاقيها مشروحة جوه الدائرة.</string>
     <string name="home_start_listening">ابدأ الاستماع للفيديو</string>
     <string name="home_stop_listening">إيقاف الاستماع</string>
-    <string name="home_browser_section">متصفح الفيديو الداخلي (مضمون 100%)</string>
-    <string name="home_browser_hint">افتح أي فيديو هنا جوه التطبيق — الصوت الداخلي بيتسمع غصب عن أي حظر حتى مع السماعات</string>
+    <string name="home_browser_section">متصفح يوتيوب</string>
+    <string name="home_browser_hint">افتح يوتيوب جوه التطبيق عشان الصوت يتسمع بوضوح حتى مع السماعات</string>
     <string name="home_permissions_title">تجهيز الصلاحيات</string>
     <string name="home_perm_overlay">الظهور فوق التطبيقات</string>
     <string name="home_perm_notif">الإشعارات</string>

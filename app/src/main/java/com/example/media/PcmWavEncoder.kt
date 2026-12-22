@@ -77,6 +77,33 @@ object PcmWavEncoder {
     }
 
     /**
+     * Automatically boosts quiet/whispered mono PCM speech toward [targetPeak] (clamped safely)
+     * so low-volume, muffled, or music-competing English words are much easier to recognize.
+     * Leaves pure digital silence (peak < 18) untouched so static noise is never amplified.
+     */
+    fun normalizeAndBoostSpeech(
+        samples: ShortArray,
+        sampleCount: Int = samples.size,
+        targetPeak: Int = 26000,
+        maxGain: Double = 14.0
+    ): ShortArray {
+        val len = sampleCount.coerceIn(0, samples.size)
+        if (len == 0) return ShortArray(0)
+        val peak = computePeak(samples, len)
+        if (peak < 18) return samples.copyOf(len)
+
+        val gain = (targetPeak.toDouble() / peak.toDouble()).coerceIn(1.0, maxGain)
+        if (gain <= 1.05) return samples.copyOf(len)
+
+        val out = ShortArray(len)
+        for (i in 0 until len) {
+            val boosted = (samples[i] * gain).toInt()
+            out[i] = boosted.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return out
+    }
+
+    /**
      * Encodes 16-bit signed little-endian PCM shorts into a standard RIFF/WAVE byte array.
      */
     fun encodeToWav(

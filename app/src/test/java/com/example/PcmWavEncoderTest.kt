@@ -63,4 +63,15 @@ class PcmWavEncoderTest {
         assertEquals(0.toShort(), mono[1])
         assertEquals(500.toShort(), mono[2])
     }
+
+    @Test
+    fun `boosts quiet speech safely and leaves pure silence untouched`() {
+        val quiet = shortArrayOf(100, -200, 1000, -1000)
+        val boosted = PcmWavEncoder.normalizeAndBoostSpeech(quiet)
+        assertTrue(PcmWavEncoder.computePeak(boosted, boosted.size) >= 12000)
+
+        val silence = shortArrayOf(0, 5, -3, 0)
+        val keptSilent = PcmWavEncoder.normalizeAndBoostSpeech(silence)
+        assertEquals(5.toShort(), keptSilent[1])
+    }
 }

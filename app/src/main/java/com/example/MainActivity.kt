@@ -27,9 +27,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -61,6 +63,7 @@ import com.example.media.TtsSpeaker
 import com.example.service.CaptureOverlayService
 import com.example.ui.MainViewModel
 import com.example.ui.components.PermissionsHelper
+import com.example.ui.screens.DeveloperScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OnboardingScreen
@@ -72,6 +75,7 @@ private const val ROUTE_HOME = "home"
 private const val ROUTE_BROWSER = "browser"
 private const val ROUTE_HISTORY = "history"
 private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_DEVELOPER = "developer"
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -248,6 +252,17 @@ private fun EtKalemArabiApp(viewModel: MainViewModel) {
         }
     }
 
+    fun openExternalLink(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "تعذر فتح الرابط.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun copyTextToClipboard(text: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("word", text))
@@ -328,6 +343,24 @@ private fun EtKalemArabiApp(viewModel: MainViewModel) {
                         },
                         label = { Text(stringResource(R.string.nav_settings)) },
                         modifier = Modifier.testTag("nav_settings")
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == ROUTE_DEVELOPER,
+                        onClick = {
+                            navController.navigate(ROUTE_DEVELOPER) {
+                                popUpTo(ROUTE_HOME) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (currentRoute == ROUTE_DEVELOPER) Icons.Rounded.Person else Icons.Outlined.PersonOutline,
+                                contentDescription = stringResource(R.string.nav_developer)
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_developer), maxLines = 1) },
+                        modifier = Modifier.testTag("nav_developer")
                     )
                 }
             }
@@ -416,6 +449,12 @@ private fun EtKalemArabiApp(viewModel: MainViewModel) {
                         onRequestOverlay = ::requestOverlay,
                         onRequestNotifications = ::requestNotifications,
                         onOpenOnboarding = { viewModel.openOnboarding() }
+                    )
+                }
+
+                composable(ROUTE_DEVELOPER) {
+                    DeveloperScreen(
+                        onOpenUrl = ::openExternalLink
                     )
                 }
             }

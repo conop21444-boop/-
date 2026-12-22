@@ -52,7 +52,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "CaptureOverlayService"
 private const val CHANNEL_ID = "etkalem_capture_channel"
 private const val NOTIFICATION_ID = 4102
-private const val CHUNK_DURATION_MS = 3500L
+private const val CHUNK_DURATION_MS = 4000L
 private const val RMS_UI_THROTTLE_MS = 90L
 private const val VIDEO_SWITCH_GAP_MS = 3200L
 
@@ -483,7 +483,7 @@ class CaptureOverlayService : Service() {
                         if (framePeak > chunkPeak) chunkPeak = framePeak
 
                         val nowMs = System.currentTimeMillis()
-                        val isQuietOrStopped = !audioManager.isMusicActive || frameRms < 20.0
+                        val isQuietOrStopped = !audioManager.isMusicActive || frameRms < 8.0
 
                         // Auto video-switch detection: pause/swipe gap >= 3.2s followed by new video audio -> clear page
                         if (isQuietOrStopped) {
@@ -578,8 +578,8 @@ class CaptureOverlayService : Service() {
 
                     zeroPeakActiveChunks = 0
                     val speechRatio = if (totalFrames > 0) activeSpeechFrames.toFloat() / totalFrames else 0f
-                    val hasClearPeak = chunkPeak >= (threshold * 1.8)
-                    if (speechRatio < 0.04f && !hasClearPeak) {
+                    val hasClearPeak = chunkPeak >= (threshold * 1.4)
+                    if (speechRatio < 0.015f && !hasClearPeak) {
                         OverlayStateBus.update {
                             it.copy(
                                 speechDetected = false,
@@ -594,9 +594,11 @@ class CaptureOverlayService : Service() {
                     } else {
                         chunkBuffer.copyOf(filled)
                     }
+                    // Boost quiet/whispered/muffled audio cleanly so Gemini catches soft & overlapping words
+                    val boostedMono = PcmWavEncoder.normalizeAndBoostSpeech(monoSamples, monoSamples.size)
                     val latestSessionNum = OverlayStateBus.state.value.videoSessionNumber
                     val sessionForChunk = if (latestSessionNum != chunkSessionNum) latestSessionNum else chunkSessionNum
-                    val resampled16k = PcmWavEncoder.resampleTo16k(monoSamples, monoSamples.size, activeProfile.sampleRate)
+                    val resampled16k = PcmWavEncoder.resampleTo16k(boostedMono, boostedMono.size, activeProfile.sampleRate)
                     val wavBytes = PcmWavEncoder.encodeToWav(resampled16k, resampled16k.size, PcmWavEncoder.SAMPLE_RATE_HZ)
                     chunkChannel.trySend(sessionForChunk to wavBytes)
                 }

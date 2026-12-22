@@ -37,6 +37,11 @@ jobs:
             ls -la
             exit 1
           fi
+          if [ ! -s "app/google-services.json" ]; then
+            echo "::error::Missing app/google-services.json in repository! Upload app/google-services.json inside the app folder."
+            ls -la app/
+            exit 1
+          fi
           if [ -f "gradlew" ]; then
             sed -i 's/\r$//' gradlew
             chmod +x gradlew
@@ -86,6 +91,10 @@ jobs:
             curl -sSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
             unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
             /tmp/gradle-dist/gradle-9.3.1/bin/gradle assembleDebug --no-daemon --stacktrace
+          fi
+          if [ ! -s "app/build/generated/res/processDebugGoogleServices/values/values.xml" ]; then
+            echo "::error::google-services plugin did not generate Firebase values.xml."
+            exit 1
           fi
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 

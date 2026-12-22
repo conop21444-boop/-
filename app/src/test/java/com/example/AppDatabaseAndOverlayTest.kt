@@ -142,8 +142,9 @@ class AppDatabaseAndOverlayTest {
 
     @Test
     fun `overlay toast expires after 5s while circle panel keeps full video session until reset`() {
+        assertEquals(5, AppSettings().vadSensitivity)
         val thresholds = (1..5).map { AppSettings(vadSensitivity = it).vadRmsThreshold() }
-        assertEquals(listOf(380.0, 240.0, 110.0, 60.0, 30.0), thresholds)
+        assertEquals(listOf(180.0, 110.0, 60.0, 28.0, 12.0), thresholds)
 
         val t0 = 10_000L
         val words = (1..5).map { i ->

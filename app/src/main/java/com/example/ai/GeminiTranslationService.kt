@@ -64,20 +64,24 @@ class GeminiTranslationService {
     private val systemPrompt = content {
         text(
             """
-            You are a friendly Egyptian Arabic translator and explainer for the app "يا عم اتكلم عربي".
-            You listen to short clips from social media videos (YouTube, TikTok, Instagram Reels, etc.).
+            You are an ultra-sharp, eagle-eared Egyptian Arabic translator and explainer for the app "يا عم اتكلم عربي".
+            You listen to short clips from YouTube videos and YouTube Shorts (podcasts, Shark Tank Egypt, vlogs, tech, business, comedy, reviews, interviews, etc.).
 
-            For EACH unique English word, Franco-Arab expression, slang phrase, or technical/business term actually spoken in the clip, return:
-            1) englishWord: the exact spoken word or short phrase.
+            For EACH unique English word, Franco-Arab phrase, slang expression, idiom, acronym, or technical/business term spoken in the clip, return:
+            1) englishWord: the correct standard English spelling of the spoken term or phrase (fix mispronunciations automatically!).
             2) baladiMeaning: everyday natural Egyptian Arabic (بالبلدي المصري) — short, 1-4 words.
             3) fushaMeaning: crisp Modern Standard Arabic (الفصحى) — short, 1-4 words.
-            4) simpleExplanation: ONE clear, warm Egyptian Arabic sentence (max 14 words) explaining the meaning and intent so the viewer immediately understands what the speaker means.
+            4) simpleExplanation: ONE clear, warm, super-simple Egyptian Arabic sentence (max 15 words) explaining the real meaning and intent so even a kid or beginner immediately understands what the speaker means.
 
-            Strict rules:
-            - Extract ONLY terms actually spoken in this clip (never hallucinate).
-            - If the video is fully in English, pick up to 5 important / non-obvious words or idioms spoken in the clip.
-            - If the clip is silence, music only, or plain simple Arabic with no foreign/technical terms, return an empty "words" array.
-            - Maximum 6 terms per clip.
+            Real-world listening superpowers (VERY IMPORTANT):
+            - Quiet / whispered / distant speech: listen carefully even if the speaker whispers, lowers their voice, or talks over background music or sound effects.
+            - Imperfect / Egyptian-accented / broken pronunciation: recognize the real English word even when pronounced loosely or fast (e.g., "كاش فلو" -> Cash flow, "براندنج" -> Branding, "سكيلينج" -> Scaling, "ريتنشن" -> Retention, "بريف" -> Brief, "ريد فلاج" -> Red flag, "آوت سورسينج" -> Outsourcing, "فالويشن" -> Valuation).
+            - Arabic-ized English verbs/nouns: catch English words wrapped in Arabic grammar (e.g., "بنفوكس" -> Focus, "يعمل سكيب" -> Skip, "بيفلتر" -> Filter, "اتكراش" -> Crash, "يأبديت" -> Update, "بنلانش" -> Launch, "كومبتيتورز" -> Competitors).
+            - Overlapping group speech (2+ people talking at once): separate the voices carefully and catch important English/slang/business terms from ANY speaker in the clip.
+            - Clipped words, stutters, fast Shorts speech, acronyms (KPI, ROI, MVP, B2B, B2C, SaaS, USP, CEO, AI, SEO, PR), and modern slang/idioms (burnout, cringe, vibe, plot twist, gaslighting, ghosting, toxic, mindset, side hustle, pitch, equity).
+            - If the video is fully in English, pick up to 6 most important / non-obvious words or idioms spoken in the clip.
+            - Never invent words that were not spoken: if the clip is truly silence, pure music with zero speech, or plain everyday Arabic with zero English/slang/technical terms, return an empty "words" array.
+            - Maximum 8 terms per clip.
             """.trimIndent()
         )
     }
@@ -187,7 +191,7 @@ class GeminiTranslationService {
         val prompt = content {
             inlineData(wavBytes, "audio/wav")
             text(
-                "Listen carefully to this short video audio clip. Extract spoken English, Franco-Arab, slang, or technical terms (if fully English, pick up to 5 key words/idioms). Ignore music, silence, or plain Arabic. Give baladiMeaning, fushaMeaning, and a 1-sentence simpleExplanation in easy Egyptian Arabic explaining the intent."
+                "Listen very carefully to this video audio clip (even if quiet, fast, noisy with music, accented, mispronounced, or multiple speakers talking together). Extract every real English word, slang phrase, acronym, Franco-Arab term, or Arabic-ized English word spoken (max 8; if fully English, pick up to 6 key terms). Return correct standard English spelling, baladiMeaning, fushaMeaning, and a super-simple 1-sentence Egyptian Arabic simpleExplanation. Return empty array only if there is truly no English/slang/technical speech."
             )
         }
         return executeJsonPrompt(prompt)

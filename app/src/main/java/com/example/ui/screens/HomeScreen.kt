@@ -31,9 +31,6 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -415,34 +412,36 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { onOpenBrowserUrl("https://m.youtube.com") }
+                                .testTag("open_youtube_browser_button"),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            tonalElevation = 1.dp
                         ) {
-                            BrowserSiteButton(
-                                label = "يوتيوب",
-                                icon = Icons.Rounded.SmartDisplay,
-                                onClick = { onOpenBrowserUrl("https://m.youtube.com") },
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("open_youtube_browser_button")
-                            )
-                            BrowserSiteButton(
-                                label = "تيك توك",
-                                icon = Icons.Rounded.Videocam,
-                                onClick = { onOpenBrowserUrl("https://www.tiktok.com") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("open_tiktok_browser_button")
-                            )
-                            BrowserSiteButton(
-                                label = "إنستجرام",
-                                icon = Icons.Rounded.PhotoCamera,
-                                onClick = { onOpenBrowserUrl("https://www.instagram.com/reels/") },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("open_instagram_browser_button")
-                            )
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_youtube_logo),
+                                    contentDescription = "يوتيوب",
+                                    modifier = Modifier.size(width = 40.dp, height = 28.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "افتح يوتيوب",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
@@ -524,53 +523,6 @@ fun HomeScreen(
             }
 
             item { Spacer(modifier = Modifier.height(10.dp)) }
-        }
-    }
-}
-
-@Composable
-private fun BrowserSiteButton(
-    label: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 1.dp
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
         }
     }
 }
