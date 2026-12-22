@@ -81,11 +81,16 @@ jobs:
           fi
 
       - name: Prepare signing keystores
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ] && tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
+            if [ -n "$DEBUG_KEYSTORE_BASE64" ] && printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
+              echo "Decoded debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+            elif [ -f debug.keystore.base64 ] && tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
               echo "Decoded debug.keystore from debug.keystore.base64"
             else
+              echo "::warning::Neither DEBUG_KEYSTORE_BASE64 secret nor debug.keystore.base64 found! Android will require uninstalling the old APK before installing this one."
               rm -f debug.keystore
               keytool -genkeypair -v \
                 -keystore debug.keystore \

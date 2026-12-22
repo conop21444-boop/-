@@ -78,37 +78,36 @@ class GeminiTranslationService {
         )
     )
 
-    // Shared across ALL 3 smart models so every fallback brain has the exact same ultra-sensitive ear
     private val systemPrompt = content {
         text(
             """
-            You are an ultra-sharp, eagle-eared Egyptian Arabic translator and explainer for the app "يا عم اتكلم عربي".
-            You listen to short clips from YouTube videos and YouTube Shorts (podcasts, Shark Tank Egypt, vlogs, tech, business, comedy, reviews, interviews, etc.).
+            You are a real-time, eagle-eared Egyptian Arabic translator for "يا عم اتكلم عربي".
+            You receive short 1.8-second YouTube/Shorts audio clips (podcasts, Shark Tank Egypt, vlogs, tech, business, slang).
 
-            For EACH unique English word, Franco-Arab phrase, slang expression, idiom, acronym, or technical/business term spoken in the clip, return:
-            1) englishWord: the correct standard English spelling of the spoken term or phrase (automatically repair mispronunciations!).
-            2) baladiMeaning: everyday natural Egyptian Arabic (بالبلدي المصري) — short, 1-4 words.
-            3) fushaMeaning: crisp Modern Standard Arabic (الفصحى) — short, 1-4 words.
-            4) simpleExplanation: ONE clear, warm, super-simple Egyptian Arabic sentence (max 15 words) explaining the real meaning and intent so even a kid or beginner immediately understands what the speaker means.
+            Output every unique English word, slang term, idiom, acronym, Franco-Arab term, or Arabic-ized English word spoken in the clip:
+            - englishWord: correct standard English spelling (auto-fix mispronunciations).
+            - baladiMeaning: crisp Egyptian Arabic (1-3 words max).
+            - fushaMeaning: crisp Modern Standard Arabic (1-3 words max).
+            - simpleExplanation: ONE short, simple Egyptian Arabic sentence (max 10 words) explaining the real intent.
 
-            Real-world ultra-sensitivity listening rules (MANDATORY in ALL situations):
-            - Quiet / whispered / distant / muffled / low-volume speech: strain carefully to catch soft, whispered, or far-from-mic words even over background music, laughter, applause, or room echo.
-            - Noisy environments: separate speech cleanly from street noise, café chatter, studio beds, sound effects, and YouTube Shorts music tracks.
-            - Overlapping group speech (2, 3, or more people talking simultaneously or interrupting each other): track EVERY voice in the clip and catch important English/slang/business terms from ANY speaker.
-            - Imperfect / Egyptian-accented / wrong / fast / slurred / clipped pronunciation: reconstruct the intended English word from phonetic clues and context (e.g., "كاش فلو" -> Cash flow, "براندنج" -> Branding, "سكيلينج" -> Scaling, "ريتنشن" -> Retention, "بريف" -> Brief, "ريد فلاج" -> Red flag, "آوت سورسينج" -> Outsourcing, "فالويشن" -> Valuation, "تشيرن" -> Churn, "تراكشن" -> Traction, "بريك إيفن" -> Break-even, "إنديكيتورز" -> Indicators).
-            - Arabic-ized English verbs/nouns: catch English words wrapped inside Arabic grammar (e.g., "بنفوكس" -> Focus, "يعمل سكيب" -> Skip, "بيفلتر" -> Filter, "اتكراش" -> Crash, "يأبديت" -> Update, "بنلانش" -> Launch, "كومبتيتورز" -> Competitors, "بنماركت" -> Market, "بيتست" -> Test, "بتسبورت" -> Support).
-            - Clipped beginnings/ends of clips, stutters, hesitation fillers, fast Shorts delivery, acronyms (KPI, ROI, MVP, B2B, B2C, SaaS, USP, CEO, CFO, CTO, AI, SEO, PR, CAC, LTV, GMV, IPO), and modern slang/idioms (burnout, cringe, vibe, plot twist, gaslighting, ghosting, toxic, mindset, side hustle, pitch, equity, margin, funding, bootstrap).
-            - If the video is fully in English, pick up to 6 most important / non-obvious words or idioms spoken in the clip.
-            - Never invent words that were not spoken: if the clip is truly silence, pure music with zero speech, or plain everyday Arabic with zero English/slang/technical terms, return an empty "words" array.
-            - Maximum 8 terms per clip.
+            Ultra-sensitivity rules (apply to EVERY clip):
+            - Catch quiet, whispered, distant, muffled, or low-volume words even over music, laughter, applause, echo, or street noise.
+            - Track ALL speakers when 2+ people talk simultaneously or interrupt each other.
+            - Repair Egyptian-accented, fast, slurred, or clipped pronunciation ("كاش فلو"->Cash flow, "براندنج"->Branding, "سكيلينج"->Scaling, "ريتنشن"->Retention, "فالويشن"->Valuation, "تشيرن"->Churn, "تراكشن"->Traction, "ريد فلاج"->Red flag, "بريف"->Brief).
+            - Catch Arabic-ized English verbs/nouns ("بنفوكس"->Focus, "سكيب"->Skip, "بيفلتر"->Filter, "اتكراش"->Crash, "يأبديت"->Update, "بنلانش"->Launch, "كومبتيتورز"->Competitors, "بنماركت"->Market, "بيتست"->Test).
+            - Catch acronyms (KPI, ROI, MVP, B2B, B2C, SaaS, USP, CEO, CFO, AI, SEO, PR, CAC, LTV) & slang (burnout, cringe, vibe, plot twist, toxic, mindset, pitch, equity, margin, funding).
+            - If the clip is fully English, pick up to 4 most important / non-obvious words or idioms.
+            - Do NOT invent words: if truly silent, pure music, or plain everyday Arabic only, return empty "words".
+            - Keep every field ultra-short for instant display. Max 5 terms per clip.
             """.trimIndent()
         )
     }
 
-    private fun buildConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildConfig(level: ThinkingLevel, maxTokens: Int) = generationConfig {
+        temperature = 0.2f
         responseMimeType = "application/json"
         responseSchema = translationResponseSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = maxTokens
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -117,7 +116,7 @@ class GeminiTranslationService {
     private val flashLiteModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = MODEL_FLASH_LITE,
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildConfig(ThinkingLevel.MINIMAL, maxTokens = 1024),
             systemInstruction = systemPrompt
         )
     }
@@ -126,7 +125,7 @@ class GeminiTranslationService {
         // gemini-4-hydrogen requires ThinkingLevel.LOW (MINIMAL throws HTTP 400)
         Firebase.ai.generativeModel(
             modelName = MODEL_HYDROGEN,
-            generationConfig = buildConfig(ThinkingLevel.LOW),
+            generationConfig = buildConfig(ThinkingLevel.LOW, maxTokens = 2048),
             systemInstruction = systemPrompt
         )
     }
@@ -135,16 +134,16 @@ class GeminiTranslationService {
         // gemini-3.8-flash requires ThinkingLevel.LOW (MINIMAL throws HTTP 400)
         Firebase.ai.generativeModel(
             modelName = MODEL_FLASH_38,
-            generationConfig = buildConfig(ThinkingLevel.LOW),
+            generationConfig = buildConfig(ThinkingLevel.LOW, maxTokens = 2048),
             systemInstruction = systemPrompt
         )
     }
 
     private val modelPool: List<ModelSlot> by lazy {
         listOf(
-            ModelSlot(MODEL_FLASH_LITE, "Flash-Lite", ThinkingLevel.MINIMAL, 16_000L) { flashLiteModel },
-            ModelSlot(MODEL_HYDROGEN, "Hydrogen", ThinkingLevel.LOW, 20_000L) { hydrogenModel },
-            ModelSlot(MODEL_FLASH_38, "Flash-3.8", ThinkingLevel.LOW, 22_000L) { flash38Model }
+            ModelSlot(MODEL_FLASH_LITE, "Flash-Lite", ThinkingLevel.MINIMAL, 8_000L) { flashLiteModel },
+            ModelSlot(MODEL_HYDROGEN, "Hydrogen", ThinkingLevel.LOW, 12_000L) { hydrogenModel },
+            ModelSlot(MODEL_FLASH_38, "Flash-3.8", ThinkingLevel.LOW, 14_000L) { flash38Model }
         )
     }
 
@@ -169,32 +168,60 @@ class GeminiTranslationService {
         return ready + cooling
     }
 
-    private suspend fun executeJsonPrompt(promptContent: Content): List<TranslatedWord> {
+    private suspend fun executeJsonPrompt(
+        promptContent: Content,
+        onWordReady: ((TranslatedWord) -> Unit)?
+    ): List<TranslatedWord> {
         val candidates = orderedSlots()
         var lastError: Exception? = null
 
         for ((index, slot) in candidates.withIndex()) {
             currentCoroutineContext().ensureActive()
+            val emittedKeys = mutableSetOf<String>()
+            val streamedWords = mutableListOf<TranslatedWord>()
             try {
                 val rawJson = withTimeout(slot.timeoutMs) {
-                    streamToText(slot.modelProvider(), promptContent)
+                    streamToText(slot.modelProvider(), promptContent) { word ->
+                        val key = word.englishWord.lowercase()
+                        if (emittedKeys.add(key)) {
+                            streamedWords.add(word)
+                            onWordReady?.invoke(word)
+                        }
+                    }
                 }
                 cooldownUntilMs.remove(slot.modelName)
                 lastModelLabel = slot.label
-                if (rawJson.isBlank()) return emptyList()
-                return parseWordsJson(rawJson)
+                if (rawJson.isBlank()) return streamedWords
+                val parsed = parseWordsJson(rawJson)
+                if (parsed.isEmpty()) return streamedWords
+                // Emit any remaining word not caught mid-stream
+                for (w in parsed) {
+                    if (emittedKeys.add(w.englishWord.lowercase())) {
+                        streamedWords.add(w)
+                        onWordReady?.invoke(w)
+                    }
+                }
+                return streamedWords
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
+                if (streamedWords.isNotEmpty()) {
+                    // Already delivered live words from this clip — don't stall waiting on retry!
+                    lastModelLabel = slot.label
+                    return streamedWords
+                }
                 lastError = e
                 Log.w(TAG, "${slot.modelName} timed out after ${slot.timeoutMs}ms (attempt ${index + 1}/${candidates.size})", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (streamedWords.isNotEmpty()) {
+                    lastModelLabel = slot.label
+                    return streamedWords
+                }
                 if (!isTransientAiFailure(e)) {
                     throw e
                 }
                 lastError = e
-                // Put exhausted/overloaded model on brief cooldown so next clip jumps straight to a fresh brain
                 cooldownUntilMs[slot.modelName] = System.currentTimeMillis() + MODEL_COOLDOWN_MS
                 Log.w(TAG, "${slot.modelName} hit quota/transient failure; switching to next model (${index + 1}/${candidates.size})", e)
             }
@@ -203,15 +230,90 @@ class GeminiTranslationService {
         throw lastError ?: IllegalStateException("All Gemini models temporarily unavailable")
     }
 
-    private suspend fun streamToText(model: GenerativeModel, promptContent: Content): String {
+    private suspend fun streamToText(
+        model: GenerativeModel,
+        promptContent: Content,
+        onPartialWord: (TranslatedWord) -> Unit
+    ): String {
         val buffer = StringBuilder()
+        var scanCursor = 0
         model.generateContentStream(promptContent).collect { chunk ->
             val delta = chunk.text
             if (!delta.isNullOrEmpty()) {
                 buffer.append(delta)
+                scanCursor = emitCompletedWordObjects(buffer, scanCursor, onPartialWord)
             }
         }
         return buffer.toString()
+    }
+
+    /**
+     * Progressively extracts complete JSON word objects inside "words":[...] as soon as their
+     * closing '}' arrives in the stream, so translated terms appear instantaneously.
+     */
+    private fun emitCompletedWordObjects(
+        buffer: StringBuilder,
+        startFrom: Int,
+        onPartialWord: (TranslatedWord) -> Unit
+    ): Int {
+        var i = startFrom
+        var inString = false
+        var escape = false
+        var depth = 0
+        var objStart = -1
+
+        // Only start tracking inner objects once we've seen the "words" array opening '['
+        val wordsIdx = buffer.indexOf("[")
+        if (wordsIdx < 0) return startFrom
+        if (i <= wordsIdx) i = wordsIdx + 1
+
+        var nextCursor = i
+        while (i < buffer.length) {
+            val c = buffer[i]
+            if (escape) {
+                escape = false
+            } else if (c == '\\' && inString) {
+                escape = true
+            } else if (c == '"') {
+                inString = !inString
+            } else if (!inString) {
+                if (c == '{') {
+                    if (depth == 0) objStart = i
+                    depth++
+                } else if (c == '}' && depth > 0) {
+                    depth--
+                    if (depth == 0 && objStart >= 0) {
+                        val objJson = buffer.substring(objStart, i + 1)
+                        parseSingleWordObject(objJson)?.let(onPartialWord)
+                        objStart = -1
+                        nextCursor = i + 1
+                    }
+                } else if (c == ']' && depth == 0) {
+                    return i
+                }
+            }
+            i++
+        }
+        return nextCursor
+    }
+
+    private fun parseSingleWordObject(rawObj: String): TranslatedWord? {
+        return try {
+            val item = JSONObject(rawObj)
+            val english = item.optString("englishWord").trim()
+            val baladi = item.optString("baladiMeaning").trim()
+            val fusha = item.optString("fushaMeaning").trim()
+            val explanation = item.optString("simpleExplanation").trim()
+            if (english.isEmpty() || (baladi.isEmpty() && fusha.isEmpty())) null
+            else TranslatedWord(
+                englishWord = english,
+                baladiMeaning = baladi.ifEmpty { fusha },
+                fushaMeaning = fusha.ifEmpty { baladi },
+                simpleExplanation = explanation
+            )
+        } catch (_: org.json.JSONException) {
+            null
+        }
     }
 
     internal fun parseWordsJson(rawJson: String): List<TranslatedWord> {
@@ -246,13 +348,16 @@ class GeminiTranslationService {
         return results
     }
 
-    suspend fun translateAudioChunk(wavBytes: ByteArray): List<TranslatedWord> {
+    suspend fun translateAudioChunk(
+        wavBytes: ByteArray,
+        onWordReady: ((TranslatedWord) -> Unit)? = null
+    ): List<TranslatedWord> {
         val prompt = content {
             inlineData(wavBytes, "audio/wav")
             text(
-                "Listen with extreme sensitivity to this video audio clip (even if whispered, low volume, far from mic, noisy with music/laughter/effects, accented, mispronounced, fast, clipped, or multiple people talking at once). Extract every real English word, slang phrase, acronym, Franco-Arab term, or Arabic-ized English word spoken (max 8; if fully English, pick up to 6 key terms). Return correct standard English spelling, baladiMeaning, fushaMeaning, and a super-simple 1-sentence Egyptian Arabic simpleExplanation. Return empty array only if there is truly no English/slang/technical speech."
+                "Extract every English/slang/acronym/Franco/Arabic-ized English term in this short clip (even if quiet, whispered, noisy, accented, mispronounced, or overlapping speakers). Keep meanings ultra-short for instant live display."
             )
         }
-        return executeJsonPrompt(prompt)
+        return executeJsonPrompt(prompt, onWordReady)
     }
 }

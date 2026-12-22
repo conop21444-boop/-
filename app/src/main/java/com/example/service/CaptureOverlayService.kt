@@ -50,13 +50,23 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "CaptureOverlayService"
 private const val CHANNEL_ID = "etkalem_capture_channel"
 private const val NOTIFICATION_ID = 4102
-private const val CHUNK_DURATION_MS = 4000L
-private const val RMS_UI_THROTTLE_MS = 90L
+private const val STEP_DURATION_MS = 1300L
+private const val OVERLAP_MS = 500L
+private const val MAX_CHUNK_AGE_MS = 4500L
+private const val TRANSLATOR_WORKERS = 2
+private const val RMS_UI_THROTTLE_MS = 80L
 private const val VIDEO_SWITCH_GAP_MS = 3200L
+
+private data class AudioChunk(
+    val sessionNum: Int,
+    val wavBytes: ByteArray,
+    val capturedAtMs: Long
+)
 
 class CaptureOverlayService : Service() {
 
@@ -70,11 +80,12 @@ class CaptureOverlayService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
     private var captureJob: Job? = null
-    private var translatorJob: Job? = null
+    private var translatorJobs: MutableList<Job> = mutableListOf()
+    private val activeTranslations = AtomicInteger(0)
     private var stateObserveJob: Job? = null
     private var settingsObserveJob: Job? = null
     private var toastExpiryJob: Job? = null
-    private var activeChunkChannel: Channel<Pair<Int, ByteArray>>? = null
+    private var activeChunkChannel: Channel<AudioChunk>? = null
 
     @Volatile
     private var currentSettings: AppSettings = AppSettings()
@@ -309,84 +320,119 @@ class CaptureOverlayService : Service() {
     private fun startInternalAudioPipeline(projectionCode: Int, projectionData: Intent?) {
         stopAudioPipeline()
 
-        val chunkChannel = Channel<Pair<Int, ByteArray>>(
-            capacity = 1,
+        val chunkChannel = Channel<AudioChunk>(
+            capacity = 2,
             onBufferOverflow = BufferOverflow.DROP_OLDEST
         )
         activeChunkChannel = chunkChannel
+        activeTranslations.set(0)
 
-        // Consumer coroutine: translates chunks without blocking AudioRecord
-        translatorJob = serviceScope.launch(Dispatchers.IO) {
-            for ((chunkSessionNum, wavBytes) in chunkChannel) {
-                if (!isActive) break
-                OverlayStateBus.update {
-                    it.copy(
-                        isTranslating = true,
-                        chunksSent = it.chunksSent + 1,
-                        statusText = getString(R.string.overlay_status_translating)
-                    )
-                }
-                try {
-                    if (FirebaseApp.getApps(applicationContext).isEmpty()) {
-                        FirebaseApp.initializeApp(applicationContext)
-                    }
-                    if (FirebaseApp.getApps(applicationContext).isEmpty()) {
-                        OverlayStateBus.update {
-                            it.copy(
-                                isTranslating = false,
-                                lastError = "ملف google-services.json ناقص من نسخة البناء — ارفع المشروع كامل على GitHub",
-                                lastReplySummary = "Firebase غير مهيأ"
-                            )
-                        }
+        // 2 parallel streaming consumer workers: zero queue bottleneck, instant word-by-word pop-ups!
+        translatorJobs.clear()
+        repeat(TRANSLATOR_WORKERS) {
+            val worker = serviceScope.launch(Dispatchers.IO) {
+                for (chunk in chunkChannel) {
+                    if (!isActive) break
+                    // Skip stale audio if network stalled — never show ancient words from a minute ago!
+                    if (System.currentTimeMillis() - chunk.capturedAtMs > MAX_CHUNK_AGE_MS) {
                         continue
                     }
-                    if (!hasInternetConnection()) {
+
+                    val activeCount = activeTranslations.incrementAndGet()
+                    if (activeCount == 1) {
                         OverlayStateBus.update {
                             it.copy(
-                                isTranslating = false,
-                                lastError = "مفيش اتصال بالإنترنت — راجع الواي فاي أو الداتا",
-                                lastReplySummary = "مفيش إنترنت"
+                                isTranslating = true,
+                                chunksSent = it.chunksSent + 1,
+                                statusText = getString(R.string.overlay_status_translating)
                             )
                         }
-                        continue
-                    }
-                    val words = geminiService.translateAudioChunk(wavBytes)
-                    // Only display in the floating circle/toast if user is still on the same video session
-                    val currentSessionNum = OverlayStateBus.state.value.videoSessionNumber
-                    if (words.isNotEmpty() && chunkSessionNum == currentSessionNum) {
-                        OverlayStateBus.addWordsForCurrentVideo(words)
-                    }
-                    if (words.isNotEmpty()) {
-                        withContext(Dispatchers.IO) {
-                            wordRepository.saveTranslatedWords(
-                                words = words,
-                                source = WordSource.AUDIO,
-                                contextNote = "فيديو"
-                            )
+                    } else {
+                        OverlayStateBus.update {
+                            it.copy(chunksSent = it.chunksSent + 1)
                         }
                     }
-                    val modelTag = geminiService.lastModelLabel
-                    OverlayStateBus.update {
-                        it.copy(
-                            isTranslating = false,
-                            lastError = null,
-                            lastReplySummary = if (words.isEmpty()) "مفيش مصطلحات إنجليزي ($modelTag)" else "لقط ${words.size} مصطلح ($modelTag)",
-                            statusText = getString(R.string.overlay_status_listening)
+
+                    try {
+                        if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                            FirebaseApp.initializeApp(applicationContext)
+                        }
+                        if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                            OverlayStateBus.update {
+                                it.copy(
+                                    lastError = "ملف google-services.json ناقص من نسخة البناء — ارفع المشروع كامل على GitHub",
+                                    lastReplySummary = "Firebase غير مهيأ"
+                                )
+                            }
+                            continue
+                        }
+                        if (!hasInternetConnection()) {
+                            OverlayStateBus.update {
+                                it.copy(
+                                    lastError = "مفيش اتصال بالإنترنت — راجع الواي فاي أو الداتا",
+                                    lastReplySummary = "مفيش إنترنت"
+                                )
+                            }
+                            continue
+                        }
+
+                        // Instant progressive pop-up as each word streams in from Gemini!
+                        val words = geminiService.translateAudioChunk(
+                            wavBytes = chunk.wavBytes,
+                            onWordReady = { liveWord ->
+                                val currentSessionNum = OverlayStateBus.state.value.videoSessionNumber
+                                if (chunk.sessionNum == currentSessionNum) {
+                                    OverlayStateBus.addWordsForCurrentVideo(listOf(liveWord))
+                                }
+                            }
                         )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "Gemini audio translation failed", e)
-                    OverlayStateBus.update {
-                        it.copy(
-                            isTranslating = false,
-                            lastError = friendlyError(e),
-                            lastReplySummary = "خطأ في الرد"
-                        )
+                        // Non-blocking background save to Room history
+                        if (words.isNotEmpty()) {
+                            serviceScope.launch(Dispatchers.IO) {
+                                try {
+                                    wordRepository.saveTranslatedWords(
+                                        words = words,
+                                        source = WordSource.AUDIO,
+                                        contextNote = "فيديو"
+                                    )
+                                } catch (dbErr: Exception) {
+                                    Log.w(TAG, "Failed saving words to history", dbErr)
+                                }
+                            }
+                        }
+                        val modelTag = geminiService.lastModelLabel
+                        OverlayStateBus.update {
+                            it.copy(
+                                lastError = null,
+                                lastReplySummary = if (words.isEmpty()) "مفيش مصطلحات إنجليزي ($modelTag)" else "لقط ${words.size} مصطلح ($modelTag)",
+                                statusText = getString(R.string.overlay_status_listening)
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Gemini audio translation failed", e)
+                        OverlayStateBus.update {
+                            it.copy(
+                                lastError = friendlyError(e),
+                                lastReplySummary = "خطأ في الرد"
+                            )
+                        }
+                    } finally {
+                        val remaining = activeTranslations.decrementAndGet().coerceAtLeast(0)
+                        if (remaining == 0) {
+                            OverlayStateBus.update {
+                                it.copy(
+                                    isTranslating = false,
+                                    statusText = if (it.isPaused) getString(R.string.overlay_status_paused)
+                                    else getString(R.string.overlay_status_listening)
+                                )
+                            }
+                        }
                     }
                 }
             }
+            translatorJobs.add(worker)
         }
 
         // Producer coroutine: continuously captures internal playback audio, auto-probes mono/stereo, & detects video switches
@@ -461,9 +507,12 @@ class CaptureOverlayService : Service() {
             }
 
             var channels = if (activeProfile.isStereo) 2 else 1
-            var totalChunkSamples = (activeProfile.sampleRate * channels * (CHUNK_DURATION_MS / 1000.0)).toInt()
-            var chunkBuffer = ShortArray(totalChunkSamples)
-            var readBuffer = ShortArray(1024 * channels)
+            var stepSamples = (activeProfile.sampleRate * channels * (STEP_DURATION_MS / 1000.0)).toInt()
+            var overlapSamples = (activeProfile.sampleRate * channels * (OVERLAP_MS / 1000.0)).toInt()
+            var stepBuffer = ShortArray(stepSamples)
+            var overlapTail = ShortArray(overlapSamples)
+            var overlapFilled = 0
+            var readBuffer = ShortArray(512 * channels)
             var lastRmsEmitMs = 0L
             var silenceStartMs = 0L
             var awaitingNewVideoAfterGap = false
@@ -472,7 +521,7 @@ class CaptureOverlayService : Service() {
             try {
                 while (isActive) {
                     if (OverlayStateBus.state.value.isPaused) {
-                        delay(150L)
+                        delay(100L)
                         continue
                     }
 
@@ -480,29 +529,31 @@ class CaptureOverlayService : Service() {
                     var activeSpeechFrames = 0
                     var totalFrames = 0
                     var chunkPeak = 0
+                    var rmsSum = 0.0
                     val threshold = currentSettings.vadRmsThreshold()
                     val chunkSessionNum = OverlayStateBus.state.value.videoSessionNumber
 
-                    while (isActive && filled < totalChunkSamples) {
+                    while (isActive && filled < stepSamples) {
                         if (OverlayStateBus.state.value.isPaused) break
 
-                        val remaining = totalChunkSamples - filled
+                        val remaining = stepSamples - filled
                         val readCount = recorder.read(
                             readBuffer,
                             0,
                             minOf(readBuffer.size, remaining)
                         )
                         if (readCount <= 0) {
-                            delay(15L)
+                            delay(10L)
                             continue
                         }
 
                         val frameRms = PcmWavEncoder.computeRms(readBuffer, readCount)
                         val framePeak = PcmWavEncoder.computePeak(readBuffer, readCount)
                         if (framePeak > chunkPeak) chunkPeak = framePeak
+                        rmsSum += frameRms
 
                         val nowMs = System.currentTimeMillis()
-                        val isQuietOrStopped = !audioManager.isMusicActive || frameRms < 8.0
+                        val isQuietOrStopped = !audioManager.isMusicActive || frameRms < 6.0
 
                         // Auto video-switch detection: pause/swipe gap >= 3.2s followed by new video audio -> clear page
                         if (isQuietOrStopped) {
@@ -519,9 +570,11 @@ class CaptureOverlayService : Service() {
                                 Log.i(TAG, "New video playback detected after gap — resetting circle page")
                                 OverlayStateBus.startNewVideoSession()
                                 filled = 0
+                                overlapFilled = 0
                                 activeSpeechFrames = 0
                                 totalFrames = 0
                                 chunkPeak = 0
+                                rmsSum = 0.0
                                 continue
                             }
                         }
@@ -531,7 +584,7 @@ class CaptureOverlayService : Service() {
                         totalFrames++
                         if (isSpeechFrame) activeSpeechFrames++
 
-                        System.arraycopy(readBuffer, 0, chunkBuffer, filled, readCount)
+                        System.arraycopy(readBuffer, 0, stepBuffer, filled, readCount)
                         filled += readCount
 
                         if (nowMs - lastRmsEmitMs >= RMS_UI_THROTTLE_MS) {
@@ -547,7 +600,7 @@ class CaptureOverlayService : Service() {
                         }
                     }
 
-                    if (!isActive || OverlayStateBus.state.value.isPaused || filled < (activeProfile.sampleRate * channels / 2)) {
+                    if (!isActive || OverlayStateBus.state.value.isPaused || filled < (activeProfile.sampleRate * channels / 4)) {
                         continue
                     }
 
@@ -572,9 +625,12 @@ class CaptureOverlayService : Service() {
                                 zeroPeakActiveChunks = 0
                                 if (startActiveRecorder()) {
                                     channels = if (activeProfile.isStereo) 2 else 1
-                                    totalChunkSamples = (activeProfile.sampleRate * channels * (CHUNK_DURATION_MS / 1000.0)).toInt()
-                                    chunkBuffer = ShortArray(totalChunkSamples)
-                                    readBuffer = ShortArray(1024 * channels)
+                                    stepSamples = (activeProfile.sampleRate * channels * (STEP_DURATION_MS / 1000.0)).toInt()
+                                    overlapSamples = (activeProfile.sampleRate * channels * (OVERLAP_MS / 1000.0)).toInt()
+                                    stepBuffer = ShortArray(stepSamples)
+                                    overlapTail = ShortArray(overlapSamples)
+                                    overlapFilled = 0
+                                    readBuffer = ShortArray(512 * channels)
                                     Log.i(TAG, "Auto-switched AudioRecord profile to ${activeProfile.label}")
                                     OverlayStateBus.update {
                                         it.copy(
@@ -596,9 +652,25 @@ class CaptureOverlayService : Service() {
                     }
 
                     zeroPeakActiveChunks = 0
+                    // Combine previous 0.5s tail + fresh 1.3s step so NO word gets cut across boundaries!
+                    val windowLen = overlapFilled + filled
+                    val combinedWindow = ShortArray(windowLen)
+                    if (overlapFilled > 0) {
+                        System.arraycopy(overlapTail, 0, combinedWindow, 0, overlapFilled)
+                    }
+                    System.arraycopy(stepBuffer, 0, combinedWindow, overlapFilled, filled)
+
+                    // Save tail of current step for next overlapping window
+                    val newOverlap = minOf(overlapSamples, filled)
+                    System.arraycopy(stepBuffer, filled - newOverlap, overlapTail, 0, newOverlap)
+                    overlapFilled = newOverlap
+
                     val speechRatio = if (totalFrames > 0) activeSpeechFrames.toFloat() / totalFrames else 0f
-                    val hasClearPeak = chunkPeak >= (threshold * 1.4)
-                    if (speechRatio < 0.015f && !hasClearPeak) {
+                    val avgRms = if (totalFrames > 0) rmsSum / totalFrames else 0.0
+                    val hasSpeechSignal = speechRatio >= 0.01f ||
+                        chunkPeak >= (threshold * 1.2) ||
+                        avgRms >= (threshold * 0.65)
+                    if (!hasSpeechSignal) {
                         OverlayStateBus.update {
                             it.copy(
                                 speechDetected = false,
@@ -609,17 +681,21 @@ class CaptureOverlayService : Service() {
                     }
 
                     val monoSamples = if (activeProfile.isStereo) {
-                        PcmWavEncoder.downmixStereoToMono(chunkBuffer, filled)
+                        PcmWavEncoder.downmixStereoToMono(combinedWindow, windowLen)
                     } else {
-                        chunkBuffer.copyOf(filled)
+                        combinedWindow
                     }
-                    // Boost quiet/whispered/muffled audio cleanly so Gemini catches soft & overlapping words
-                    val boostedMono = PcmWavEncoder.normalizeAndBoostSpeech(monoSamples, monoSamples.size)
-                    val latestSessionNum = OverlayStateBus.state.value.videoSessionNumber
-                    val sessionForChunk = if (latestSessionNum != chunkSessionNum) latestSessionNum else chunkSessionNum
+                    // RMS-aware soft-limited AGC lifts whispered/quiet words even next to loud music/claps
+                    val boostedMono = PcmWavEncoder.boostSpeechForClarity(monoSamples, monoSamples.size)
                     val resampled16k = PcmWavEncoder.resampleTo16k(boostedMono, boostedMono.size, activeProfile.sampleRate)
                     val wavBytes = PcmWavEncoder.encodeToWav(resampled16k, resampled16k.size, PcmWavEncoder.SAMPLE_RATE_HZ)
-                    chunkChannel.trySend(sessionForChunk to wavBytes)
+                    chunkChannel.trySend(
+                        AudioChunk(
+                            sessionNum = chunkSessionNum,
+                            wavBytes = wavBytes,
+                            capturedAtMs = System.currentTimeMillis()
+                        )
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -680,8 +756,9 @@ class CaptureOverlayService : Service() {
     private fun stopAudioPipeline() {
         captureJob?.cancel()
         captureJob = null
-        translatorJob?.cancel()
-        translatorJob = null
+        translatorJobs.forEach { it.cancel() }
+        translatorJobs.clear()
+        activeTranslations.set(0)
         activeChunkChannel?.close()
         activeChunkChannel = null
         try {

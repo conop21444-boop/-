@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.os.Build
 import android.view.View
@@ -17,6 +21,9 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +47,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -62,6 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +82,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.service.OverlayRuntimeState
+
+private fun Context.findHostActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
 
 private const val DESKTOP_LIKE_MOBILE_CHROME_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"
@@ -96,6 +116,8 @@ fun VideoBrowserScreen(
     onClose: () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val hostActivity = remember(context) { context.findHostActivity() }
     var addressInput by remember(initialUrl) { mutableStateOf(initialUrl) }
     var currentUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
     var loadProgress by remember { mutableFloatStateOf(0f) }
@@ -104,6 +126,50 @@ fun VideoBrowserScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var isCinemaMode by remember { mutableStateOf(false) }
+
+    fun setImmersiveFullscreen(enabled: Boolean) {
+        val activity = hostActivity ?: return
+        val window = activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enabled) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    fun exitFullscreen() {
+        fullscreenCallback?.onCustomViewHidden()
+        fullscreenView = null
+        fullscreenCallback = null
+        isCinemaMode = false
+        setImmersiveFullscreen(false)
+    }
+
+    fun triggerVideoFullscreen() {
+        if (fullscreenView != null || isCinemaMode) {
+            exitFullscreen()
+            return
+        }
+        isCinemaMode = true
+        setImmersiveFullscreen(true)
+        webViewRef?.evaluateJavascript(
+            """
+            (function() {
+              var fsBtn = document.querySelector('.fullscreen-icon, button[aria-label*="fullscreen" i], button[aria-label*="ملء الشاشة"]');
+              if (fsBtn) { fsBtn.click(); return; }
+              var v = document.querySelector('video');
+              if (v && v.requestFullscreen) { v.requestFullscreen().catch(function(){}); }
+            })();
+            """.trimIndent(),
+            null
+        )
+    }
 
     fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim()
@@ -140,11 +206,7 @@ fun VideoBrowserScreen(
 
     BackHandler {
         when {
-            fullscreenView != null -> {
-                fullscreenCallback?.onCustomViewHidden()
-                fullscreenView = null
-                fullscreenCallback = null
-            }
+            fullscreenView != null || isCinemaMode -> exitFullscreen()
             webViewRef?.canGoBack() == true -> {
                 webViewRef?.goBack()
             }
@@ -154,6 +216,7 @@ fun VideoBrowserScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            setImmersiveFullscreen(false)
             webViewRef?.apply {
                 stopLoading()
                 removeJavascriptInterface("EtKalemBridge")
@@ -163,16 +226,22 @@ fun VideoBrowserScreen(
         }
     }
 
+    val isExpandedVideo = fullscreenView != null || isCinemaMode
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .imePadding()
+            .background(if (isExpandedVideo) Color.Black else MaterialTheme.colorScheme.background)
+            .then(
+                if (isExpandedVideo) Modifier
+                else Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .imePadding()
+            )
             .testTag("video_browser_screen")
     ) {
-        // Compact Arabic Browser Toolbar
-        Surface(
+        // Compact Arabic Browser Toolbar (hidden during fullscreen / cinema mode so video fills the screen)
+        if (!isExpandedVideo) Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 2.dp
         ) {
@@ -228,6 +297,16 @@ fun VideoBrowserScreen(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "إعادة تحميل"
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { triggerVideoFullscreen() },
+                        modifier = Modifier.testTag("browser_fullscreen_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = "تكبير الفيديو"
                         )
                     }
 
@@ -471,11 +550,14 @@ fun VideoBrowserScreen(
                             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                                 fullscreenView = view
                                 fullscreenCallback = callback
+                                setImmersiveFullscreen(true)
                             }
 
                             override fun onHideCustomView() {
                                 fullscreenView = null
                                 fullscreenCallback = null
+                                isCinemaMode = false
+                                setImmersiveFullscreen(false)
                             }
                         }
 
@@ -502,6 +584,25 @@ fun VideoBrowserScreen(
                         }
                     }
                 )
+            }
+
+            if (isExpandedVideo) {
+                Surface(
+                    onClick = { exitFullscreen() },
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                        .testTag("browser_exit_fullscreen_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FullscreenExit,
+                        contentDescription = "تصغير الفيديو",
+                        tint = Color.White,
+                        modifier = Modifier.padding(10.dp).size(24.dp)
+                    )
+                }
             }
         }
     }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
 
 const val TOAST_DISPLAY_DURATION_MS = 5000L
 
@@ -37,7 +38,7 @@ data class OverlayRuntimeState(
 )
 
 object OverlayStateBus {
-    private var nextTagId = 1L
+    private val nextTagId = AtomicLong(1L)
 
     private val _state = MutableStateFlow(OverlayRuntimeState())
     val state: StateFlow<OverlayRuntimeState> = _state.asStateFlow()
@@ -58,7 +59,7 @@ object OverlayStateBus {
                 if (existingSessionKeys.add(key)) {
                     newForSession.add(
                         OverlayWordTag(
-                            id = nextTagId++,
+                            id = nextTagId.getAndIncrement(),
                             word = word,
                             addedAtMs = nowMs
                         )

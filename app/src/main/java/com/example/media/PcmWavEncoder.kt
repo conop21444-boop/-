@@ -104,6 +104,44 @@ object PcmWavEncoder {
     }
 
     /**
+     * RMS-aware soft-limited automatic gain control (AGC) for live video speech.
+     * Unlike peak-only normalization, quiet spoken words still get lifted cleanly even when
+     * a single loud clap, laugh, or music beat hits near full scale in the same clip.
+     */
+    fun boostSpeechForClarity(
+        samples: ShortArray,
+        sampleCount: Int = samples.size,
+        targetRms: Double = 4800.0,
+        maxGain: Double = 16.0
+    ): ShortArray {
+        val len = sampleCount.coerceIn(0, samples.size)
+        if (len == 0) return ShortArray(0)
+        val rms = computeRms(samples, len)
+        val peak = computePeak(samples, len)
+        if (peak < 16 || rms < 6.0) return samples.copyOf(len)
+
+        val gain = (targetRms / rms).coerceIn(1.0, maxGain)
+        if (gain <= 1.05) return samples.copyOf(len)
+
+        val knee = 24000.0
+        val head = 32767.0 - knee
+        val out = ShortArray(len)
+        for (i in 0 until len) {
+            val x = samples[i] * gain
+            val ax = abs(x)
+            val shaped = if (ax <= knee) {
+                x
+            } else {
+                val excess = (ax - knee) / head
+                val compressed = knee + head * (excess / (1.0 + excess))
+                if (x >= 0) compressed else -compressed
+            }
+            out[i] = shaped.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return out
+    }
+
+    /**
      * Encodes 16-bit signed little-endian PCM shorts into a standard RIFF/WAVE byte array.
      */
     fun encodeToWav(
