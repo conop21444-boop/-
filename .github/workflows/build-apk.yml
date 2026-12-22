@@ -26,6 +26,8 @@ jobs:
           cache: gradle
 
       - name: Check project files and fix line endings
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ ! -f "settings.gradle.kts" ] && [ ! -f "settings.gradle" ]; then
             echo "::error::Missing settings.gradle.kts in repository root. Make sure all Android project files were pushed to GitHub."
@@ -37,11 +39,23 @@ jobs:
             ls -la
             exit 1
           fi
+          if [ ! -s "app/google-services.json" ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            case "$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | cut -c1)" in
+              "{")
+                printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+                ;;
+              *)
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+                ;;
+            esac
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          fi
           if [ ! -s "app/google-services.json" ]; then
-            echo "::error::Missing app/google-services.json in repository! Upload app/google-services.json inside the app folder."
+            echo "::error::Missing app/google-services.json! Upload it inside app/ OR save its contents in GitHub Secret GOOGLE_SERVICES_JSON."
             ls -la app/
             exit 1
           fi
+          python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for c in d.get("client",[])), "package_name com.aistudio.etkalemarabi.kmvxqr not found in google-services.json"'
           if [ -f "gradlew" ]; then
             sed -i 's/\r$//' gradlew
             chmod +x gradlew
