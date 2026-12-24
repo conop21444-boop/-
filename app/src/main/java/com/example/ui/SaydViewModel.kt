@@ -125,7 +125,7 @@ class SaydViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val ctx = getApplication<Application>()
-            var bitmap = BitmapUtils.decodeFromUri(ctx, uri, maxEdge = 1440)
+            var bitmap = BitmapUtils.decodeFromUri(ctx, uri, maxEdge = 1024)
             if (bitmap == null) {
                 _galleryScanState.value = GalleryScanState.Error("تعذّر فتح الصورة المختارة.")
                 return@launch
@@ -194,6 +194,12 @@ class SaydViewModel(application: Application) : AndroidViewModel(application) {
     fun chooseCandidate(huntId: Long, candidate: CandidateLink) {
         viewModelScope.launch {
             huntRepository.chooseCandidate(huntId, candidate)
+        }
+    }
+
+    fun renameHunt(huntId: Long, newTitle: String) {
+        viewModelScope.launch {
+            huntRepository.renameHunt(huntId, newTitle)
         }
     }
 

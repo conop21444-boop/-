@@ -189,7 +189,7 @@ class HuntForegroundService : Service() {
             metrics.setTo(resources.displayMetrics)
         }
 
-        val scale = (1440f / maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)).coerceAtMost(1f)
+        val scale = (1024f / maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)).coerceAtMost(1f)
         captureWidth = (metrics.widthPixels * scale).toInt().coerceAtLeast(360)
         captureHeight = (metrics.heightPixels * scale).toInt().coerceAtLeast(640)
         captureDpi = metrics.densityDpi.coerceAtLeast(160)
@@ -308,8 +308,8 @@ class HuntForegroundService : Service() {
                     status = "جاري التقاط الجزء المحدد..."
                 )
                 floatingButton?.setVisibleForCapture(false)
-                delay(45L)
-                fullFrame = grabLatestBitmapWithRetry(maxAttempts = 8, delayMs = 60L)
+                delay(25L)
+                fullFrame = grabLatestBitmapWithRetry(maxAttempts = 5, delayMs = 45L)
                 floatingButton?.setVisibleForCapture(true)
 
                 if (fullFrame == null) {
@@ -320,7 +320,6 @@ class HuntForegroundService : Service() {
                         frameCount = 0
                     )
                     val id = huntRepository.insertHunt(err)
-                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, err.copy(id = id), allowHeadsUp)
                     flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
                     return@launch
                 }
@@ -336,7 +335,6 @@ class HuntForegroundService : Service() {
                         frameCount = 1
                     )
                     val id = huntRepository.insertHunt(err)
-                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, err.copy(id = id), allowHeadsUp)
                     flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
                     return@launch
                 }
@@ -445,8 +443,8 @@ class HuntForegroundService : Service() {
                         if (last != null && BitmapUtils.isNearlyIdentical(last, frame, threshold = 4.0)) {
                             frame.recycle()
                         } else {
-                            // Downscale slightly to 960px so 12 frames stay comfortably compact in RAM & Gemini request
-                            val compact = BitmapUtils.downscale(frame, maxEdge = 960)
+                            // Keep watch frames compact (800px) so multi-frame Gemini requests stay fast
+                            val compact = BitmapUtils.downscale(frame, maxEdge = 800)
                             if (compact !== frame) frame.recycle()
                             watchedFrames.add(compact)
                             updateButtonAndBus(
@@ -495,7 +493,6 @@ class HuntForegroundService : Service() {
                         frameCount = 0
                     )
                     val id = huntRepository.insertHunt(err)
-                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, err.copy(id = id), allowHeadsUp)
                     flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
                     return@launch
                 }
@@ -534,18 +531,23 @@ class HuntForegroundService : Service() {
                     savedEntities.add(entity.copy(id = id))
                 }
 
-                // ONE clean grouped summary notification (after all saved to Room!)
-                SaydNotificationManager.showBatchResultNotification(
-                    context = this@HuntForegroundService,
-                    hunts = savedEntities,
-                    allowHeadsUpForHigh = allowHeadsUp
-                )
-
                 val highCount = savedEntities.count { it.statusEnum == HuntStatus.HIGH_CONFIDENCE }
+                val ambiguousCount = savedEntities.count { it.statusEnum == HuntStatus.AMBIGUOUS }
                 val lastId = savedEntities.firstOrNull()?.id
+
+                // Only notify if multiple items were discovered or choices are needed;
+                // a single confirmed/failed result relies cleanly on the 3-second icon check/X.
+                if (savedEntities.size > 1 || ambiguousCount > 0) {
+                    SaydNotificationManager.showBatchResultNotification(
+                        context = this@HuntForegroundService,
+                        hunts = savedEntities,
+                        allowHeadsUpForHigh = false
+                    )
+                }
+
                 when {
                     highCount > 0 -> flashResultState(HuntButtonVisualState.SUCCESS_HIGH, lastHuntId = lastId)
-                    savedEntities.any { it.statusEnum == HuntStatus.AMBIGUOUS } ->
+                    ambiguousCount > 0 ->
                         flashResultState(
                             HuntButtonVisualState.SUCCESS_AMBIGUOUS,
                             badge = savedEntities.size.toString(),
@@ -597,8 +599,8 @@ class HuntForegroundService : Service() {
                     )
 
                     floatingButton?.setVisibleForCapture(false)
-                    delay(45L)
-                    val frame = grabLatestBitmapWithRetry(maxAttempts = 8, delayMs = 60L)
+                    delay(25L)
+                    val frame = grabLatestBitmapWithRetry(maxAttempts = 5, delayMs = 45L)
                     floatingButton?.setVisibleForCapture(true)
 
                     if (frame != null) {
@@ -632,7 +634,6 @@ class HuntForegroundService : Service() {
                         frameCount = 0
                     )
                     val id = huntRepository.insertHunt(entity)
-                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, entity.copy(id = id), allowHeadsUp)
                     flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
                     return@launch
                 }
@@ -655,7 +656,6 @@ class HuntForegroundService : Service() {
                         errorMessage = "All captured frames were black (FLAG_SECURE)"
                     )
                     val id = huntRepository.insertHunt(protectedEntity)
-                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, protectedEntity.copy(id = id), allowHeadsUp)
                     flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
                     return@launch
                 }
@@ -708,21 +708,31 @@ class HuntForegroundService : Service() {
         val savedHuntId = huntRepository.insertHunt(entityToSave)
         val persisted = entityToSave.copy(id = savedHuntId)
 
-        SaydNotificationManager.showHuntResultNotification(
-            context = this,
-            hunt = persisted,
-            allowHeadsUpForHigh = allowHeadsUp
-        )
-
+        // Confirmed link -> ZERO notification, only 3-second green checkmark on floating icon.
+        // Failed / not found -> ZERO notification, only 3-second red X on floating icon.
+        // Ambiguous (multiple choices) -> keep one silent notification so user can choose later.
         when (outcome.status) {
-            HuntStatus.HIGH_CONFIDENCE -> flashResultState(HuntButtonVisualState.SUCCESS_HIGH, lastHuntId = savedHuntId)
-            HuntStatus.AMBIGUOUS -> flashResultState(
-                HuntButtonVisualState.SUCCESS_AMBIGUOUS,
-                badge = outcome.candidates.size.coerceAtLeast(1).toString(),
-                lastHuntId = savedHuntId
-            )
-            HuntStatus.NOT_FOUND, HuntStatus.ERROR -> flashResultState(HuntButtonVisualState.ERROR, lastHuntId = savedHuntId)
-            HuntStatus.PROCESSING -> flashResultState(HuntButtonVisualState.IDLE, lastHuntId = savedHuntId)
+            HuntStatus.HIGH_CONFIDENCE -> {
+                flashResultState(HuntButtonVisualState.SUCCESS_HIGH, lastHuntId = savedHuntId)
+            }
+            HuntStatus.AMBIGUOUS -> {
+                SaydNotificationManager.showHuntResultNotification(
+                    context = this,
+                    hunt = persisted,
+                    allowHeadsUpForHigh = false
+                )
+                flashResultState(
+                    HuntButtonVisualState.SUCCESS_AMBIGUOUS,
+                    badge = outcome.candidates.size.coerceAtLeast(1).toString(),
+                    lastHuntId = savedHuntId
+                )
+            }
+            HuntStatus.NOT_FOUND, HuntStatus.ERROR -> {
+                flashResultState(HuntButtonVisualState.ERROR, lastHuntId = savedHuntId)
+            }
+            HuntStatus.PROCESSING -> {
+                flashResultState(HuntButtonVisualState.IDLE, lastHuntId = savedHuntId)
+            }
         }
     }
 
@@ -769,7 +779,7 @@ class HuntForegroundService : Service() {
             } else {
                 tempBitmap
             }
-            val scaled = BitmapUtils.downscale(cropped, maxEdge = 1440)
+            val scaled = BitmapUtils.downscale(cropped, maxEdge = 1024)
             if (scaled !== cropped) cropped.recycle()
             scaled
         } catch (e: Exception) {
@@ -798,7 +808,7 @@ class HuntForegroundService : Service() {
         ServiceStateBus.setButtonState(state, burstProgress = badge, lastHuntId = lastHuntId)
         resetButtonJob?.cancel()
         resetButtonJob = serviceScope.launch {
-            delay(2200L)
+            delay(3000L)
             floatingButton?.setState(HuntButtonVisualState.IDLE, "")
             ServiceStateBus.setButtonState(
                 HuntButtonVisualState.IDLE,

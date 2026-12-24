@@ -402,9 +402,9 @@ class FloatingHuntButton(
                 HuntButtonVisualState.CAPTURING -> Color.parseColor("#E6D8603D")
                 HuntButtonVisualState.WATCHING -> Color.parseColor("#EBBA3226")
                 HuntButtonVisualState.PROCESSING -> Color.parseColor("#E6213F4F")
-                HuntButtonVisualState.SUCCESS_HIGH -> Color.parseColor("#F02F7D3E")
+                HuntButtonVisualState.SUCCESS_HIGH -> Color.parseColor("#F51E8E3E")
                 HuntButtonVisualState.SUCCESS_AMBIGUOUS -> Color.parseColor("#F0B87814")
-                HuntButtonVisualState.ERROR -> Color.parseColor("#F0BA3226")
+                HuntButtonVisualState.ERROR -> Color.parseColor("#F5D32F2F")
             }
             canvas.drawCircle(cx, cy, radius, bgPaint)
 
@@ -414,17 +414,18 @@ class FloatingHuntButton(
                 HuntButtonVisualState.CAPTURING -> Color.parseColor("#FFF7EACC")
                 HuntButtonVisualState.WATCHING -> Color.parseColor("#FFFFE5DC")
                 HuntButtonVisualState.PROCESSING -> Color.parseColor("#FF8EBDCF")
-                HuntButtonVisualState.SUCCESS_HIGH -> Color.parseColor("#FFD9EBD2")
+                HuntButtonVisualState.SUCCESS_HIGH -> Color.parseColor("#FFFFFFFF")
                 HuntButtonVisualState.SUCCESS_AMBIGUOUS -> Color.parseColor("#FFF7EACC")
-                HuntButtonVisualState.ERROR -> Color.parseColor("#FFFADAD6")
+                HuntButtonVisualState.ERROR -> Color.parseColor("#FFFFFFFF")
             }
             canvas.drawCircle(cx, cy, radius - borderPaint.strokeWidth / 2f, borderPaint)
 
-            fgPaint.strokeWidth = radius * 0.13f
-            fgPaint.color = Color.parseColor("#FFF7F3EA")
+            fgPaint.strokeWidth = radius * 0.16f
+            fgPaint.color = Color.WHITE
 
             when (currentState) {
                 HuntButtonVisualState.IDLE -> {
+                    fgPaint.strokeWidth = radius * 0.13f
                     val r = radius * 0.40f
                     canvas.drawCircle(cx, cy, r, fgPaint)
                     dotPaint.color = Color.parseColor("#FFD8603D")
@@ -456,6 +457,7 @@ class FloatingHuntButton(
                 }
 
                 HuntButtonVisualState.PROCESSING -> {
+                    fgPaint.strokeWidth = radius * 0.13f
                     val inset = radius * 0.30f
                     arcRect.set(cx - radius + inset, cy - radius + inset, cx + radius - inset, cy + radius - inset)
                     fgPaint.color = Color.parseColor("#FFF7F3EA")
@@ -468,9 +470,9 @@ class FloatingHuntButton(
 
                 HuntButtonVisualState.SUCCESS_HIGH -> {
                     val path = android.graphics.Path().apply {
-                        moveTo(cx - radius * 0.36f, cy + radius * 0.02f)
-                        lineTo(cx - radius * 0.08f, cy + radius * 0.32f)
-                        lineTo(cx + radius * 0.38f, cy - radius * 0.28f)
+                        moveTo(cx - radius * 0.38f, cy + radius * 0.03f)
+                        lineTo(cx - radius * 0.09f, cy + radius * 0.34f)
+                        lineTo(cx + radius * 0.40f, cy - radius * 0.30f)
                     }
                     canvas.drawPath(path, fgPaint)
                 }
@@ -482,7 +484,7 @@ class FloatingHuntButton(
                 }
 
                 HuntButtonVisualState.ERROR -> {
-                    val d = radius * 0.28f
+                    val d = radius * 0.30f
                     canvas.drawLine(cx - d, cy - d, cx + d, cy + d, fgPaint)
                     canvas.drawLine(cx + d, cy - d, cx - d, cy + d, fgPaint)
                 }

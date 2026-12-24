@@ -396,7 +396,15 @@ private fun SaydAppRoot(
                                 activeDetailHuntId?.let { id ->
                                     viewModel.chooseCandidate(id, candidate)
                                     scope.launch {
-                                        snackbarHostState.showSnackbar("تم اعتماد الرابط وتحديث المكتبة")
+                                        snackbarHostState.showSnackbar("تم اعتماد الرابط وحفظه")
+                                    }
+                                }
+                            },
+                            onRenameHunt = { newTitle ->
+                                activeDetailHuntId?.let { id ->
+                                    viewModel.renameHunt(id, newTitle)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("تم حفظ الاسم في المكتبة")
                                     }
                                 }
                             },
@@ -416,7 +424,6 @@ private fun SaydAppRoot(
                     } else {
                         when (currentTab) {
                             SaydTab.HUNT -> HomeScreen(
-                                settings = settings,
                                 serviceState = serviceState,
                                 recentHunts = allHunts,
                                 galleryScanState = galleryScanState,
@@ -435,7 +442,6 @@ private fun SaydAppRoot(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
-                                onSelectBurstCount = viewModel::setBurstCount,
                                 onOpenLibrary = { currentTab = SaydTab.LIBRARY },
                                 onOpenHuntDetails = { id -> activeDetailHuntId = id },
                                 onOpenUrl = onOpenUrl,

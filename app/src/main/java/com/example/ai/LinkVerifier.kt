@@ -20,8 +20,8 @@ object LinkVerifier {
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
             .build()
     }
 
@@ -77,7 +77,7 @@ object LinkVerifier {
     }
 
     /**
-     * Performs a real HTTP GET (first 48KB max) to resolve redirects, confirm status code,
+     * Performs a fast HTTP GET (first 20KB max) to resolve redirects, confirm status code,
      * and extract real page <title> / og:title / og:site_name for high-accuracy matching.
      */
     suspend fun verifyCandidate(
@@ -116,7 +116,7 @@ object LinkVerifier {
                 if (contentType.contains("html") || contentType.isBlank()) {
                     val bodyStream = response.body?.byteStream()
                     if (bodyStream != null) {
-                        val buffer = ByteArray(48 * 1024)
+                        val buffer = ByteArray(20 * 1024)
                         var totalRead = 0
                         while (totalRead < buffer.size) {
                             val read = bodyStream.read(buffer, totalRead, buffer.size - totalRead)

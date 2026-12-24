@@ -30,8 +30,21 @@ class HuntRepository(
                 httpStatus = candidate.httpStatus,
                 sourceType = "user_picked",
                 status = HuntStatus.HIGH_CONFIDENCE.name,
-                summary = "تم اعتماد هذا الرابط يدوياً من القائمة.",
+                candidatesJson = CandidateCodec.encode(listOf(candidate)),
+                summary = "تم اعتماد الرابط وتسميته وحفظه في المكتبة.",
                 errorMessage = null,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun renameHunt(huntId: Long, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isBlank()) return
+        val existing = huntDao.getById(huntId) ?: return
+        huntDao.update(
+            existing.copy(
+                title = trimmed,
                 updatedAt = System.currentTimeMillis()
             )
         )

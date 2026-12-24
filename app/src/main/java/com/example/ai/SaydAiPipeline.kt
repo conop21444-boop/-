@@ -31,8 +31,8 @@ import org.json.JSONObject
 import java.net.UnknownHostException
 
 private const val TAG = "SaydAiPipeline"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
+private const val FALLBACK_TIMEOUT_MS = 22_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -116,7 +116,7 @@ class SaydAiPipeline {
     private fun extractionConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = extractionSchema
-        maxOutputTokens = 4096
+        maxOutputTokens = 1536
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -125,14 +125,14 @@ class SaydAiPipeline {
     private fun multiExtractionConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = multiExtractionSchema
-        maxOutputTokens = 6144
+        maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
     }
 
     private fun searchConfig(level: ThinkingLevel) = generationConfig {
-        maxOutputTokens = 2048
+        maxOutputTokens = 1024
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -140,44 +140,44 @@ class SaydAiPipeline {
 
     private val primaryExtractModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = extractionConfig(ThinkingLevel.LOW)
-        )
-    }
-
-    private val fallbackExtractModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = extractionConfig(ThinkingLevel.MINIMAL)
         )
     }
 
-    private val primaryMultiExtractModel: GenerativeModel by lazy {
+    private val fallbackExtractModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = multiExtractionConfig(ThinkingLevel.LOW)
+            generationConfig = extractionConfig(ThinkingLevel.LOW)
         )
     }
 
-    private val fallbackMultiExtractModel: GenerativeModel by lazy {
+    private val primaryMultiExtractModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = multiExtractionConfig(ThinkingLevel.MINIMAL)
         )
     }
 
-    private val primarySearchModel: GenerativeModel by lazy {
+    private val fallbackMultiExtractModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = searchConfig(ThinkingLevel.LOW),
+            generationConfig = multiExtractionConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val primarySearchModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = searchConfig(ThinkingLevel.MINIMAL),
             tools = listOf(Tool.googleSearch())
         )
     }
 
     private val fallbackSearchModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = searchConfig(ThinkingLevel.MINIMAL),
+            modelName = "gemini-4-hydrogen",
+            generationConfig = searchConfig(ThinkingLevel.LOW),
             tools = listOf(Tool.googleSearch())
         )
     }
@@ -324,17 +324,23 @@ class SaydAiPipeline {
             )
         }
 
-        // Run search + real HTTP verification for each unique discovered item sequentially (safe for rate limits)
-        return extractions.map { (simpleLabel, extraction) ->
-            val result = searchAndVerify(extraction)
-            val friendlyTitle = when {
-                simpleLabel.isNotBlank() && extraction.targetName.isNotBlank() &&
-                    !simpleLabel.equals(extraction.targetName, ignoreCase = true) ->
-                    "${extraction.targetName} — $simpleLabel"
-                simpleLabel.isNotBlank() -> simpleLabel
-                else -> result.title
+        // Run search + HTTP verification in parallel batches of 3 for much faster whole-video results
+        return coroutineScope {
+            extractions.chunked(3).flatMap { batch ->
+                batch.map { (simpleLabel, extraction) ->
+                    async(Dispatchers.IO) {
+                        val result = searchAndVerify(extraction)
+                        val friendlyTitle = when {
+                            simpleLabel.isNotBlank() && extraction.targetName.isNotBlank() &&
+                                !simpleLabel.equals(extraction.targetName, ignoreCase = true) ->
+                                "${extraction.targetName} — $simpleLabel"
+                            simpleLabel.isNotBlank() -> simpleLabel
+                            else -> result.title
+                        }
+                        result.copy(title = friendlyTitle)
+                    }
+                }.awaitAll()
             }
-            result.copy(title = friendlyTitle)
         }
     }
 
@@ -452,11 +458,42 @@ class SaydAiPipeline {
         var googleError: String? = null
         var googleAttempted = false
 
-        // 1. Capture literal URLs physically printed in the frame(s) — still cross-verified with HTTP + Google Search!
-        extraction.visibleUrls.forEach { rawUrl ->
-            val normalized = LinkVerifier.normalizeCandidateUrl(rawUrl) ?: return@forEach
-            val label = extraction.targetName.ifBlank { CandidateCodec.extractDomain(normalized) }
-            rawCandidates.putIfAbsent(normalized.lowercase(), Triple(label, "ocr_url", null))
+        // 1. Fast-path: if a literal URL was physically printed on screen, verify it right away.
+        // If active (HTTP 200..399 & not soft-404), return immediately without slow extra searches!
+        val directOcrUrls = extraction.visibleUrls.mapNotNull { LinkVerifier.normalizeCandidateUrl(it) }.distinct()
+        if (directOcrUrls.isNotEmpty()) {
+            val verifiedOcr = withContext(Dispatchers.IO) {
+                directOcrUrls.take(2).map { normalized ->
+                    async {
+                        LinkVerifier.verifyCandidate(
+                            rawTitle = extraction.targetName.ifBlank { CandidateCodec.extractDomain(normalized) },
+                            rawUrl = normalized,
+                            source = "ocr_url",
+                            targetName = extraction.targetName.ifBlank { CandidateCodec.extractDomain(normalized) }
+                        )
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            val activeDirect = verifiedOcr.firstOrNull { it.isReachable && !it.isSoft404 }
+            if (activeDirect != null) {
+                val displayTitle = extraction.targetName.ifBlank { activeDirect.verifiedTitle ?: activeDirect.title }
+                return@coroutineScope HuntOutcome(
+                    status = HuntStatus.HIGH_CONFIDENCE,
+                    title = displayTitle,
+                    url = activeDirect.url,
+                    domain = activeDirect.domain,
+                    ocrText = extraction.ocrText,
+                    searchQuery = extraction.searchQuery.ifBlank { extraction.targetName },
+                    summary = buildHonestSummary(activeDirect, isHigh = true),
+                    candidates = listOf(activeDirect),
+                    httpStatus = activeDirect.httpStatus,
+                    sourceType = activeDirect.source
+                )
+            }
+            directOcrUrls.forEach { normalized ->
+                val label = extraction.targetName.ifBlank { CandidateCodec.extractDomain(normalized) }
+                rawCandidates.putIfAbsent(normalized.lowercase(), Triple(label, "ocr_url", null))
+            }
         }
 
         val primaryQuery = extraction.searchQuery.ifBlank { extraction.targetName }.trim()
@@ -465,7 +502,7 @@ class SaydAiPipeline {
             .filter { it.isNotBlank() }
             .distinct()
 
-        // 2. Always query Google Search Grounding (live Google index) when we have a query
+        // 2. Single fast Google Search Grounding call (backup query ONLY if 0 sources came back)
         var googleSourceCount = 0
         if (primaryQuery.isNotBlank()) {
             googleAttempted = true
@@ -482,16 +519,10 @@ class SaydAiPipeline {
                 val usedQuery = primaryGrounding.executedQueries.firstOrNull() ?: primaryQuery
                 if (rawCandidates.putIfAbsent(normalized.lowercase(), Triple(title, "google_search", usedQuery)) == null) {
                     googleSourceCount++
-                } else {
-                    val existing = rawCandidates[normalized.lowercase()]
-                    if (existing != null && existing.second == "ocr_url") {
-                        rawCandidates[normalized.lowercase()] = existing.copy(third = usedQuery)
-                    }
                 }
             }
 
-            // Try backup query on Google Search if fewer than 2 Google sources were returned
-            if (googleSourceCount < 2 && queriesToTry.size > 1) {
+            if (googleSourceCount == 0 && queriesToTry.size > 1) {
                 val backupGrounding = searchWithGoogleGrounding(queriesToTry[1], extraction.targetName)
                 executedGoogleQueries.addAll(backupGrounding.executedQueries)
                 if (groundedNote.isBlank() && backupGrounding.groundedNote.isNotBlank()) {
@@ -512,9 +543,9 @@ class SaydAiPipeline {
 
         val finalQueryDisplay = executedGoogleQueries.distinct().firstOrNull() ?: primaryQuery
 
-        // 3. Last-resort fallback ONLY if Google Search returned 0 usable URLs (always labeled honestly as web_search)
+        // 3. Last-resort fallback ONLY if Google Search returned 0 usable URLs
         if (rawCandidates.isEmpty() && primaryQuery.isNotBlank()) {
-            val ddgResults = LinkVerifier.searchDuckDuckGoFallback(primaryQuery, limit = 5)
+            val ddgResults = LinkVerifier.searchDuckDuckGoFallback(primaryQuery, limit = 4)
             ddgResults.forEach { (title, url) ->
                 val normalized = LinkVerifier.normalizeCandidateUrl(url) ?: return@forEach
                 rawCandidates.putIfAbsent(normalized.lowercase(), Triple(title, "web_search", null))
@@ -543,8 +574,8 @@ class SaydAiPipeline {
             )
         }
 
-        // 4. Verify up to 7 candidates in parallel via real HTTP checks (resolve redirects, check 200..399, reject soft-404/parked)
-        val entriesToVerify = rawCandidates.entries.take(7).toList()
+        // 4. Verify up to 4 candidates in parallel via fast HTTP checks
+        val entriesToVerify = rawCandidates.entries.take(4).toList()
         val verifiedAll = withContext(Dispatchers.IO) {
             entriesToVerify.map { (normalizedUrl, meta) ->
                 async {
@@ -563,8 +594,6 @@ class SaydAiPipeline {
             .groupBy { it.url.trimEnd('/').lowercase() }
             .map { (_, group) -> group.maxByOrNull { it.score }!! }
 
-        // Keep strictly ACTIVE (HTTP 200..399 & not soft-404) first; allow 403/429 bot-protected as unconfirmed fallback;
-        // DROP dead 404/410/5xx/unreachable/soft-404 pages!
         val activeCandidates = deduped
             .filter { it.isReachable && !it.isSoft404 }
             .sortedByDescending { it.score }
@@ -577,7 +606,7 @@ class SaydAiPipeline {
 
         if (ranked.isEmpty()) {
             val deadSummary = if (droppedDeadCount > 0) {
-                "تم فحص $droppedDeadCount رابط/روابط لكنها غير نشطة أو ترجع خطأ (404 / متوقفة)، لذلك لم أعتمد أياً منها."
+                "تم فحص $droppedDeadCount رابط لكنها غير نشطة أو متوقفة، لذلك لم أعتمد أياً منها."
             } else {
                 "الروابط المكتشفة لم تكن نشطة بعد الفحص المباشر."
             }
@@ -612,6 +641,7 @@ class SaydAiPipeline {
         val displayTitle = extraction.targetName.ifBlank { top.verifiedTitle ?: top.title }
 
         return@coroutineScope if (clearWinner) {
+            // Confirmed link: keep ONLY the single verified winner (no extra link clutter!)
             HuntOutcome(
                 status = HuntStatus.HIGH_CONFIDENCE,
                 title = displayTitle,
@@ -620,7 +650,7 @@ class SaydAiPipeline {
                 ocrText = extraction.ocrText,
                 searchQuery = finalQueryDisplay,
                 summary = buildHonestSummary(top, isHigh = true, groundedNote = groundedNote, googleError = googleError),
-                candidates = ranked,
+                candidates = listOf(top),
                 httpStatus = top.httpStatus,
                 sourceType = top.source,
                 errorMessage = googleError
@@ -629,11 +659,11 @@ class SaydAiPipeline {
             val count = ranked.size
             val ambiguousNote = when {
                 !isTrulyActive && top.isBotProtected ->
-                    "المصدر من بحث Google لكن السيرفر يحمي نفسه من الفحص التلقائي (HTTP ${top.httpStatus}) — افتحه للتأكد."
+                    "المصدر محمي من الفحص التلقائي (HTTP ${top.httpStatus}) — افتحه للتأكد."
                 top.source == "web_search" ->
-                    "تم استخدام بحث الويب البديل (وليس Google) — راجع النتيجة قبل الاعتماد."
+                    "تم استخدام بحث الويب البديل — راجع النتيجة قبل الاعتماد."
                 else ->
-                    "وجدت $count ${if (count == 1) "نتيجة محتملة" else "نتائج محتملة"} — افتح التفاصيل لاختيار الصح."
+                    "وجدت $count ${if (count == 1) "نتيجة محتملة" else "نتائج محتملة"} — اختر الصح."
             }
             val combinedSummary = listOfNotNull(
                 ambiguousNote,
