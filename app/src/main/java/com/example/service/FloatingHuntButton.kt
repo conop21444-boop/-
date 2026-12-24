@@ -8,7 +8,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -17,19 +19,24 @@ import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.graphics.drawable.GradientDrawable
-import android.util.TypedValue
 import kotlin.math.abs
 import kotlin.math.min
 
 /**
  * Tiny, translucent floating crosshair button anchored cleanly to the screen edge.
- * Deliberately contains NO "pause video" control — single tap grabs frame(s) in memory,
- * drag repositions along edges, long-press toggles a tiny 2-action mini pill (Open App / Stop).
+ * - Tap: instant capture (OR stop & analyze if currently watching the whole video!)
+ * - Drag: reposition along left/right screen edges
+ * - Long-press: compact menu with 4 REAL actions:
+ *     1. تحديد جزء (Region crop overlay)
+ *     2. شوف الفيديو / أوقف وحلّل (Whole-video frame sampling & multi-link extraction)
+ *     3. فتح SAYD (Open app)
+ *     4. إيقاف (Stop service)
  */
 class FloatingHuntButton(
     private val context: Context,
     private val onTapCapture: () -> Unit,
+    private val onSelectRegion: () -> Unit,
+    private val onToggleVideoWatch: () -> Unit,
     private val onOpenApp: () -> Unit,
     private val onStopService: () -> Unit
 ) {
@@ -37,11 +44,13 @@ class FloatingHuntButton(
     private var rootView: LinearLayout? = null
     private var reticleView: ReticleButtonView? = null
     private var miniMenu: LinearLayout? = null
+    private var watchMenuItem: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
     private var buttonSizeDp = 50
     private var buttonOpacity = 0.78f
     private var isMenuOpen = false
+    private var isWatchingVideo = false
 
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int): Int = (value * density).toInt()
@@ -119,7 +128,7 @@ class FloatingHuntButton(
                     startY = lp.y
                     moved = false
                     longPressed = false
-                    view.postDelayed(longPressRunnable, 480L)
+                    view.postDelayed(longPressRunnable, 420L)
                     true
                 }
 
@@ -175,6 +184,8 @@ class FloatingHuntButton(
     }
 
     fun setState(state: HuntButtonVisualState, badgeText: String = "") {
+        isWatchingVideo = state == HuntButtonVisualState.WATCHING
+        watchMenuItem?.text = if (isWatchingVideo) "أوقف وحلّل الفيديو" else "شوف الفيديو كله"
         val button = reticleView ?: return
         button.setVisualState(state, badgeText)
         button.alpha = if (state == HuntButtonVisualState.IDLE) buttonOpacity else 0.96f
@@ -192,20 +203,20 @@ class FloatingHuntButton(
         rootView = null
         reticleView = null
         miniMenu = null
+        watchMenuItem = null
         layoutParams = null
         isMenuOpen = false
     }
 
     private fun buildMiniMenu(): LinearLayout {
-        val pill = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+        val panel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#E621251E"))
-                setStroke(dp(1), Color.parseColor("#8EBDCF"))
+                setColor(Color.parseColor("#F021251E"))
+                setStroke(dp(1), Color.parseColor("#FF8EBDCF"))
             }
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -215,28 +226,57 @@ class FloatingHuntButton(
             layoutParams = lp
         }
 
-        pill.addView(createMenuChip("فتح SAYD", Color.parseColor("#D5EDF8")) {
+        panel.addView(createMenuAction("تحديد جزء من الشاشة", Color.parseColor("#FFFFE2D8"), "#40D8603D") {
+            hideMiniMenu()
+            onSelectRegion()
+        })
+        panel.addView(menuSpacer())
+
+        val watchAction = createMenuAction("شوف الفيديو كله", Color.parseColor("#FFD9EBD2"), "#403E6E35") {
+            hideMiniMenu()
+            onToggleVideoWatch()
+        }
+        watchMenuItem = watchAction
+        panel.addView(watchAction)
+        panel.addView(menuSpacer())
+
+        panel.addView(createMenuAction("فتح SAYD", Color.parseColor("#FFD5EDF8"), "#26FFFFFF") {
             hideMiniMenu()
             onOpenApp()
         })
-        pill.addView(View(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(6), 1)
-        })
-        pill.addView(createMenuChip("إيقاف", Color.parseColor("#FDE3DB")) {
+        panel.addView(menuSpacer())
+
+        panel.addView(createMenuAction("إيقاف", Color.parseColor("#FFFADAD6"), "#33BA3226") {
             hideMiniMenu()
             onStopService()
         })
-        return pill
+        return panel
     }
 
-    private fun createMenuChip(label: String, textColor: Int, onClick: () -> Unit): TextView {
+    private fun menuSpacer(): View = View(context).apply {
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(6))
+    }
+
+    private fun createMenuAction(
+        label: String,
+        textColor: Int,
+        bgHex: String,
+        onClick: () -> Unit
+    ): TextView {
         return TextView(context).apply {
             text = label
             setTextColor(textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            minimumHeight = dp(36)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            paint.isFakeBoldText = true
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            minimumHeight = dp(38)
+            minimumWidth = dp(138)
             gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor(bgHex))
+            }
             setOnClickListener { onClick() }
         }
     }
@@ -300,20 +340,14 @@ class FloatingHuntButton(
         private var spinAngle: Float = 0f
         private var animator: ValueAnimator? = null
 
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-        }
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
@@ -324,7 +358,10 @@ class FloatingHuntButton(
         fun setVisualState(state: HuntButtonVisualState, badge: String) {
             currentState = state
             badgeText = badge
-            if (state == HuntButtonVisualState.PROCESSING || state == HuntButtonVisualState.CAPTURING) {
+            if (state == HuntButtonVisualState.PROCESSING ||
+                state == HuntButtonVisualState.CAPTURING ||
+                state == HuntButtonVisualState.WATCHING
+            ) {
                 startAnimation()
             } else {
                 stopAnimation()
@@ -360,14 +397,14 @@ class FloatingHuntButton(
             val cy = h / 2f
             val radius = min(w, h) / 2f - 4f
 
-            // Background clay disc color matched to SAYD logo
             bgPaint.color = when (currentState) {
-                HuntButtonVisualState.IDLE -> Color.parseColor("#CC2D5326") // translucent hunter green
-                HuntButtonVisualState.CAPTURING -> Color.parseColor("#E6D8603D") // crosshair orange burst
-                HuntButtonVisualState.PROCESSING -> Color.parseColor("#E6213F4F") // deep sky slate
-                HuntButtonVisualState.SUCCESS_HIGH -> Color.parseColor("#F02F7D3E") // verified green
-                HuntButtonVisualState.SUCCESS_AMBIGUOUS -> Color.parseColor("#F0B87814") // sand amber
-                HuntButtonVisualState.ERROR -> Color.parseColor("#F0BA3226") // alert red
+                HuntButtonVisualState.IDLE -> Color.parseColor("#CC2D5326")
+                HuntButtonVisualState.CAPTURING -> Color.parseColor("#E6D8603D")
+                HuntButtonVisualState.WATCHING -> Color.parseColor("#EBBA3226")
+                HuntButtonVisualState.PROCESSING -> Color.parseColor("#E6213F4F")
+                HuntButtonVisualState.SUCCESS_HIGH -> Color.parseColor("#F02F7D3E")
+                HuntButtonVisualState.SUCCESS_AMBIGUOUS -> Color.parseColor("#F0B87814")
+                HuntButtonVisualState.ERROR -> Color.parseColor("#F0BA3226")
             }
             canvas.drawCircle(cx, cy, radius, bgPaint)
 
@@ -375,6 +412,7 @@ class FloatingHuntButton(
             borderPaint.color = when (currentState) {
                 HuntButtonVisualState.IDLE -> Color.parseColor("#FFD8603D")
                 HuntButtonVisualState.CAPTURING -> Color.parseColor("#FFF7EACC")
+                HuntButtonVisualState.WATCHING -> Color.parseColor("#FFFFE5DC")
                 HuntButtonVisualState.PROCESSING -> Color.parseColor("#FF8EBDCF")
                 HuntButtonVisualState.SUCCESS_HIGH -> Color.parseColor("#FFD9EBD2")
                 HuntButtonVisualState.SUCCESS_AMBIGUOUS -> Color.parseColor("#FFF7EACC")
@@ -406,6 +444,15 @@ class FloatingHuntButton(
                     textPaint.textSize = radius * 0.58f
                     val y = cy - (textPaint.descent() + textPaint.ascent()) / 2f
                     canvas.drawText(badgeText.ifBlank { "•" }, cx, y, textPaint)
+                }
+
+                HuntButtonVisualState.WATCHING -> {
+                    val inset = radius * 0.26f
+                    arcRect.set(cx - radius + inset, cy - radius + inset, cx + radius - inset, cy + radius - inset)
+                    canvas.drawArc(arcRect, spinAngle, 220f, false, fgPaint)
+                    textPaint.textSize = radius * 0.68f
+                    val y = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+                    canvas.drawText(badgeText.ifBlank { "●" }, cx, y, textPaint)
                 }
 
                 HuntButtonVisualState.PROCESSING -> {

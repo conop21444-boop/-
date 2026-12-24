@@ -207,4 +207,61 @@ object SaydNotificationManager {
             manager.notify(notifId, builder.build())
         }
     }
+
+    fun showBatchResultNotification(
+        context: Context,
+        hunts: List<HuntEntity>,
+        allowHeadsUpForHigh: Boolean
+    ) {
+        if (hunts.isEmpty()) return
+        if (hunts.size == 1) {
+            showHuntResultNotification(context, hunts.first(), allowHeadsUpForHigh)
+            return
+        }
+        ensureChannels(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val highCount = hunts.count { it.statusEnum == HuntStatus.HIGH_CONFIDENCE }
+        val useHeadsUp = highCount > 0 && allowHeadsUpForHigh
+        val channelId = if (useHeadsUp) CHANNEL_RESULTS_HIGH else CHANNEL_RESULTS_SILENT
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            6100,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle("SAYD: تم صيد ${hunts.size} روابط من الفيديو")
+        hunts.take(6).forEach { item ->
+            val mark = when (item.statusEnum) {
+                HuntStatus.HIGH_CONFIDENCE -> "✓"
+                HuntStatus.AMBIGUOUS -> "?"
+                else -> "•"
+            }
+            val line = if (item.domain.isNotBlank()) "$mark ${item.title} (${item.domain})" else "$mark ${item.title}"
+            inboxStyle.addLine(line)
+        }
+
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notif_crosshair)
+            .setContentTitle("تم تحليل الفيديو: ${hunts.size} روابط")
+            .setContentText(
+                if (highCount > 0) "$highCount مؤكد • كلها محفوظة في المكتبة"
+                else "محفوظة في المكتبة للمراجعة والاختيار"
+            )
+            .setStyle(inboxStyle)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setPriority(if (useHeadsUp) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openPending)
+            .build()
+
+        runCatching {
+            manager.notify(6100, notification)
+        }
+    }
 }

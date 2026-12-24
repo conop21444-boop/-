@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -45,9 +46,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
+import kotlin.math.max
+import kotlin.math.min
 
 private const val TAG = "HuntForegroundService"
 private const val BURST_INTERVAL_MS = 500L
+private const val WATCH_SAMPLE_INTERVAL_MS = 1500L
+private const val WATCH_MAX_UNIQUE_FRAMES = 12
+private const val WATCH_MAX_DURATION_MS = 60_000L
 
 class HuntForegroundService : Service() {
 
@@ -75,6 +81,7 @@ class HuntForegroundService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var floatingButton: FloatingHuntButton? = null
+    private var regionOverlay: RegionSelectOverlay? = null
 
     private lateinit var huntRepository: HuntRepository
     private lateinit var settingsRepository: SettingsRepository
@@ -83,6 +90,10 @@ class HuntForegroundService : Service() {
     @Volatile
     private var currentSettings: SaydSettings = SaydSettings()
     private var activeHuntJob: Job? = null
+    private var watchJob: Job? = null
+    private var isWatchingVideo = false
+    private val watchedFrames = mutableListOf<Bitmap>()
+
     private var resetButtonJob: Job? = null
     private var settingsJob: Job? = null
 
@@ -178,7 +189,6 @@ class HuntForegroundService : Service() {
             metrics.setTo(resources.displayMetrics)
         }
 
-        // High OCR-sharp resolution (up to 1440px max edge) so tiny URLs/watermarks stay crisp
         val scale = (1440f / maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)).coerceAtMost(1f)
         captureWidth = (metrics.widthPixels * scale).toInt().coerceAtLeast(360)
         captureHeight = (metrics.heightPixels * scale).toInt().coerceAtLeast(640)
@@ -239,7 +249,15 @@ class HuntForegroundService : Service() {
         if (floatingButton == null) {
             floatingButton = FloatingHuntButton(
                 context = this,
-                onTapCapture = { triggerHuntCapture() },
+                onTapCapture = {
+                    if (isWatchingVideo) {
+                        finishVideoWatchAndAnalyze()
+                    } else {
+                        triggerHuntCapture()
+                    }
+                },
+                onSelectRegion = { openRegionSelector() },
+                onToggleVideoWatch = { toggleVideoWatchMode() },
                 onOpenApp = {
                     val intent = Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -250,6 +268,305 @@ class HuntForegroundService : Service() {
             )
         }
         floatingButton?.show(currentSettings.buttonSizeDp, currentSettings.buttonOpacity)
+    }
+
+    private fun openRegionSelector() {
+        if (activeHuntJob?.isActive == true || isWatchingVideo) {
+            Toast.makeText(this, "أوقف المهمة الحالية الأول", Toast.LENGTH_SHORT).show()
+            return
+        }
+        floatingButton?.setVisibleForCapture(false)
+        regionOverlay?.dismiss()
+        regionOverlay = RegionSelectOverlay(
+            context = this,
+            onConfirmRegion = { normalizedRect ->
+                regionOverlay = null
+                triggerRegionCapture(normalizedRect)
+            },
+            onCancel = {
+                regionOverlay = null
+                floatingButton?.setVisibleForCapture(true)
+            }
+        )
+        regionOverlay?.show()
+    }
+
+    private fun triggerRegionCapture(normalizedRect: RectF) {
+        resetButtonJob?.cancel()
+        val saveThumb = currentSettings.saveThumbnails
+        val allowHeadsUp = currentSettings.headsUpForHigh
+
+        activeHuntJob = serviceScope.launch {
+            var fullFrame: Bitmap? = null
+            var croppedFrame: Bitmap? = null
+            try {
+                // Wait briefly for RegionSelectOverlay to clear completely before grabbing screen
+                delay(140L)
+                updateButtonAndBus(
+                    HuntButtonVisualState.CAPTURING,
+                    burstProgress = "✂",
+                    status = "جاري التقاط الجزء المحدد..."
+                )
+                floatingButton?.setVisibleForCapture(false)
+                delay(45L)
+                fullFrame = grabLatestBitmapWithRetry(maxAttempts = 8, delayMs = 60L)
+                floatingButton?.setVisibleForCapture(true)
+
+                if (fullFrame == null) {
+                    val err = HuntEntity(
+                        title = "لم يُلتقط الجزء المحدد",
+                        summary = "تعذّر سحب فريم من الشاشة بعد تحديد المنطقة.",
+                        status = HuntStatus.ERROR.name,
+                        frameCount = 0
+                    )
+                    val id = huntRepository.insertHunt(err)
+                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, err.copy(id = id), allowHeadsUp)
+                    flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
+                    return@launch
+                }
+
+                croppedFrame = cropNormalizedRegion(fullFrame, normalizedRect)
+                if (BitmapUtils.isLikelyBlackOrProtected(croppedFrame)) {
+                    val thumb = if (saveThumb) BitmapUtils.saveThumbnail(applicationContext, croppedFrame) else null
+                    val err = HuntEntity(
+                        title = "الجزء المحدد محمي/أسود",
+                        summary = "التطبيق المعروض منع التقاط الفريم (حماية DRM أو FLAG_SECURE).",
+                        status = HuntStatus.ERROR.name,
+                        thumbnailPath = thumb,
+                        frameCount = 1
+                    )
+                    val id = huntRepository.insertHunt(err)
+                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, err.copy(id = id), allowHeadsUp)
+                    flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
+                    return@launch
+                }
+
+                updateButtonAndBus(HuntButtonVisualState.PROCESSING, status = "جاري قراءة الجزء المحدد والبحث...")
+                SaydNotificationManager.updateServiceNotification(
+                    this@HuntForegroundService,
+                    getString(R.string.app_name),
+                    "جاري قراءة الجزء المحدد والبحث..."
+                )
+
+                val thumbPath = if (saveThumb) BitmapUtils.saveThumbnail(applicationContext, croppedFrame) else null
+                val outcome = withContext(Dispatchers.IO) {
+                    aiPipeline.huntFromFrames(listOf(croppedFrame))
+                }
+                persistAndNotifySingleOutcome(outcome, thumbPath, frameCount = 1, allowHeadsUp = allowHeadsUp)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Region capture failed", e)
+                flashResultState(HuntButtonVisualState.ERROR)
+            } finally {
+                floatingButton?.setVisibleForCapture(true)
+                croppedFrame?.let { if (it !== fullFrame && !it.isRecycled) it.recycle() }
+                fullFrame?.let { if (!it.isRecycled) it.recycle() }
+                SaydNotificationManager.updateServiceNotification(
+                    this@HuntForegroundService,
+                    getString(R.string.notif_service_title),
+                    getString(R.string.notif_service_text)
+                )
+            }
+        }
+    }
+
+    private fun cropNormalizedRegion(source: Bitmap, rect: RectF): Bitmap {
+        val left = (rect.left * source.width).toInt().coerceIn(0, source.width - 1)
+        val top = (rect.top * source.height).toInt().coerceIn(0, source.height - 1)
+        val right = (rect.right * source.width).toInt().coerceIn(left + 1, source.width)
+        val bottom = (rect.bottom * source.height).toInt().coerceIn(top + 1, source.height)
+        val width = max(1, right - left)
+        val height = max(1, bottom - top)
+        val cropped = Bitmap.createBitmap(source, left, top, width, height)
+        // Upscale tiny crops gently for sharper OCR on small URLs/text
+        return if (max(cropped.width, cropped.height) < 600) {
+            val scale = (900f / max(cropped.width, cropped.height)).coerceAtMost(2.5f)
+            val scaled = Bitmap.createScaledBitmap(
+                cropped,
+                max(1, (cropped.width * scale).toInt()),
+                max(1, (cropped.height * scale).toInt()),
+                true
+            )
+            if (scaled !== cropped) cropped.recycle()
+            scaled
+        } else {
+            cropped
+        }
+    }
+
+    private fun toggleVideoWatchMode() {
+        if (isWatchingVideo) {
+            finishVideoWatchAndAnalyze()
+        } else {
+            startVideoWatchMode()
+        }
+    }
+
+    private fun startVideoWatchMode() {
+        if (activeHuntJob?.isActive == true) {
+            Toast.makeText(this, "انتظر انتهاء التحليل الحالي", Toast.LENGTH_SHORT).show()
+            return
+        }
+        resetButtonJob?.cancel()
+        clearWatchedFrames()
+        isWatchingVideo = true
+        updateButtonAndBus(
+            HuntButtonVisualState.WATCHING,
+            burstProgress = "0",
+            status = "بيراقب الفيديو… دوس الزرار لما يخلص"
+        )
+        SaydNotificationManager.updateServiceNotification(
+            this,
+            "SAYD بيراقب الفيديو...",
+            "دوس الزرار العائم لما الفيديو يخلص عشان يحلل كل اللينكات"
+        )
+        Toast.makeText(this, "بدأ يراقب الفيديو — دوس الزرار العائم تاني لما يخلص", Toast.LENGTH_SHORT).show()
+
+        watchJob = serviceScope.launch {
+            val startTime = System.currentTimeMillis()
+            while (isWatchingVideo) {
+                val elapsed = System.currentTimeMillis() - startTime
+                if (elapsed >= WATCH_MAX_DURATION_MS || watchedFrames.size >= WATCH_MAX_UNIQUE_FRAMES) {
+                    finishVideoWatchAndAnalyze()
+                    return@launch
+                }
+
+                floatingButton?.setVisibleForCapture(false)
+                delay(40L)
+                val frame = grabLatestBitmapWithRetry(maxAttempts = 4, delayMs = 50L)
+                floatingButton?.setVisibleForCapture(true)
+
+                if (frame != null) {
+                    if (BitmapUtils.isLikelyBlackOrProtected(frame)) {
+                        frame.recycle()
+                    } else {
+                        val last = watchedFrames.lastOrNull()
+                        if (last != null && BitmapUtils.isNearlyIdentical(last, frame, threshold = 4.0)) {
+                            frame.recycle()
+                        } else {
+                            // Downscale slightly to 960px so 12 frames stay comfortably compact in RAM & Gemini request
+                            val compact = BitmapUtils.downscale(frame, maxEdge = 960)
+                            if (compact !== frame) frame.recycle()
+                            watchedFrames.add(compact)
+                            updateButtonAndBus(
+                                HuntButtonVisualState.WATCHING,
+                                burstProgress = watchedFrames.size.toString(),
+                                status = "التقط ${watchedFrames.size} لقطات مختلفة… دوس الزرار للتحليل"
+                            )
+                        }
+                    }
+                }
+                delay(WATCH_SAMPLE_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun finishVideoWatchAndAnalyze() {
+        if (!isWatchingVideo) return
+        isWatchingVideo = false
+        watchJob?.cancel()
+        watchJob = null
+
+        val framesSnapshot = watchedFrames.toList()
+        watchedFrames.clear()
+
+        val saveThumb = currentSettings.saveThumbnails
+        val allowHeadsUp = currentSettings.headsUpForHigh
+
+        activeHuntJob = serviceScope.launch {
+            try {
+                floatingButton?.setVisibleForCapture(true)
+                updateButtonAndBus(
+                    HuntButtonVisualState.PROCESSING,
+                    status = "جاري تحليل ${framesSnapshot.size} لقطات واستخراج الروابط..."
+                )
+                SaydNotificationManager.updateServiceNotification(
+                    this@HuntForegroundService,
+                    getString(R.string.app_name),
+                    "جاري تحليل الفيديو واستخراج الروابط وتسميتها..."
+                )
+
+                if (framesSnapshot.isEmpty()) {
+                    val err = HuntEntity(
+                        title = "لم تُلتقط لقطات من الفيديو",
+                        summary = "إما إن الفيديو لم يُعرض بشكل واضح أو التطبيق منع الالتقاط (DRM).",
+                        status = HuntStatus.ERROR.name,
+                        frameCount = 0
+                    )
+                    val id = huntRepository.insertHunt(err)
+                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, err.copy(id = id), allowHeadsUp)
+                    flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
+                    return@launch
+                }
+
+                val sharedThumbPath = if (saveThumb) {
+                    BitmapUtils.saveThumbnail(applicationContext, framesSnapshot.first())
+                } else {
+                    null
+                }
+
+                val outcomes = withContext(Dispatchers.IO) {
+                    aiPipeline.huntMultiFromVideoFrames(framesSnapshot)
+                }
+
+                val savedEntities = mutableListOf<HuntEntity>()
+                val now = System.currentTimeMillis()
+                outcomes.forEachIndexed { idx, outcome ->
+                    val entity = HuntEntity(
+                        title = outcome.title,
+                        url = outcome.url,
+                        domain = outcome.domain,
+                        ocrText = outcome.ocrText,
+                        searchQuery = outcome.searchQuery,
+                        summary = outcome.summary,
+                        status = outcome.status.name,
+                        candidatesJson = CandidateCodec.encode(outcome.candidates),
+                        httpStatus = outcome.httpStatus,
+                        sourceType = outcome.sourceType,
+                        thumbnailPath = if (idx == 0) sharedThumbPath else null,
+                        frameCount = framesSnapshot.size,
+                        errorMessage = outcome.errorMessage,
+                        createdAt = now + idx,
+                        updatedAt = now + idx
+                    )
+                    val id = huntRepository.insertHunt(entity)
+                    savedEntities.add(entity.copy(id = id))
+                }
+
+                // ONE clean grouped summary notification (after all saved to Room!)
+                SaydNotificationManager.showBatchResultNotification(
+                    context = this@HuntForegroundService,
+                    hunts = savedEntities,
+                    allowHeadsUpForHigh = allowHeadsUp
+                )
+
+                val highCount = savedEntities.count { it.statusEnum == HuntStatus.HIGH_CONFIDENCE }
+                val lastId = savedEntities.firstOrNull()?.id
+                when {
+                    highCount > 0 -> flashResultState(HuntButtonVisualState.SUCCESS_HIGH, lastHuntId = lastId)
+                    savedEntities.any { it.statusEnum == HuntStatus.AMBIGUOUS } ->
+                        flashResultState(
+                            HuntButtonVisualState.SUCCESS_AMBIGUOUS,
+                            badge = savedEntities.size.toString(),
+                            lastHuntId = lastId
+                        )
+                    else -> flashResultState(HuntButtonVisualState.ERROR, lastHuntId = lastId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Whole-video analysis failed", e)
+                flashResultState(HuntButtonVisualState.ERROR)
+            } finally {
+                framesSnapshot.forEach { if (!it.isRecycled) it.recycle() }
+                SaydNotificationManager.updateServiceNotification(
+                    this@HuntForegroundService,
+                    getString(R.string.notif_service_title),
+                    getString(R.string.notif_service_text)
+                )
+            }
+        }
     }
 
     private fun triggerHuntCapture() {
@@ -265,9 +582,7 @@ class HuntForegroundService : Service() {
 
         activeHuntJob = serviceScope.launch {
             val capturedFrames = mutableListOf<Bitmap>()
-            var savedHuntId: Long? = null
             try {
-                // 1. Capture 1–3 frames in memory spaced 500ms apart (video NEVER pauses!)
                 for (index in 1..burstTotal) {
                     val progress = if (burstTotal > 1) "$index/$burstTotal" else ""
                     updateButtonAndBus(
@@ -289,7 +604,6 @@ class HuntForegroundService : Service() {
                     if (frame != null) {
                         val lastKept = capturedFrames.lastOrNull()
                         if (lastKept != null && BitmapUtils.isNearlyIdentical(lastKept, frame)) {
-                            // Identical frame — drop duplicate to keep inference fast & sharp
                             frame.recycle()
                         } else {
                             capturedFrames.add(frame)
@@ -300,7 +614,6 @@ class HuntForegroundService : Service() {
                     }
                 }
 
-                // 2. Switch button to radar-processing morph & keep scrolling silky smooth
                 updateButtonAndBus(
                     HuntButtonVisualState.PROCESSING,
                     status = getString(R.string.notif_service_processing)
@@ -314,18 +627,16 @@ class HuntForegroundService : Service() {
                 if (capturedFrames.isEmpty()) {
                     val entity = HuntEntity(
                         title = "لم يُلتقط فريم",
-                        summary = "لم تصل صورة من الشاشة رغم إعادة المحاولة. تأكد من إن الشاشة نشطة وصلاحية الالتقاط مفعّلة.",
+                        summary = "لم تصل صورة من الشاشة رغم إعادة المحاولة.",
                         status = HuntStatus.ERROR.name,
                         frameCount = 0
                     )
                     val id = huntRepository.insertHunt(entity)
-                    val saved = entity.copy(id = id)
-                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, saved, allowHeadsUp)
+                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, entity.copy(id = id), allowHeadsUp)
                     flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
                     return@launch
                 }
 
-                // Detect DRM / FLAG_SECURE black frames honestly
                 val usableFrames = capturedFrames.filterNot { BitmapUtils.isLikelyBlackOrProtected(it) }
                 val bestPreview = usableFrames.firstOrNull() ?: capturedFrames.first()
                 val thumbnailPath = if (saveThumb) {
@@ -344,81 +655,20 @@ class HuntForegroundService : Service() {
                         errorMessage = "All captured frames were black (FLAG_SECURE)"
                     )
                     val id = huntRepository.insertHunt(protectedEntity)
-                    val saved = protectedEntity.copy(id = id)
-                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, saved, allowHeadsUp)
+                    SaydNotificationManager.showHuntResultNotification(this@HuntForegroundService, protectedEntity.copy(id = id), allowHeadsUp)
                     flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id)
                     return@launch
                 }
 
-                // 3. Run OCR -> Search -> Verify entirely on background coroutine
                 val outcome = withContext(Dispatchers.IO) {
                     aiPipeline.huntFromFrames(usableFrames)
                 }
-
-                // 4. CRITICAL: Auto-save to Room BEFORE posting any notification!
-                val now = System.currentTimeMillis()
-                val entityToSave = HuntEntity(
-                    title = outcome.title,
-                    url = outcome.url,
-                    domain = outcome.domain,
-                    ocrText = outcome.ocrText,
-                    searchQuery = outcome.searchQuery,
-                    summary = outcome.summary,
-                    status = outcome.status.name,
-                    candidatesJson = CandidateCodec.encode(outcome.candidates),
-                    httpStatus = outcome.httpStatus,
-                    sourceType = outcome.sourceType,
-                    thumbnailPath = thumbnailPath,
-                    frameCount = usableFrames.size,
-                    errorMessage = outcome.errorMessage,
-                    createdAt = now,
-                    updatedAt = now
-                )
-                savedHuntId = huntRepository.insertHunt(entityToSave)
-                val persisted = entityToSave.copy(id = savedHuntId)
-
-                // 5. Notify AFTER persistence succeeds
-                SaydNotificationManager.showHuntResultNotification(
-                    context = this@HuntForegroundService,
-                    hunt = persisted,
-                    allowHeadsUpForHigh = allowHeadsUp
-                )
-
-                // 6. Morph floating button briefly to checkmark / candidate count / error
-                when (outcome.status) {
-                    HuntStatus.HIGH_CONFIDENCE -> {
-                        flashResultState(HuntButtonVisualState.SUCCESS_HIGH, lastHuntId = savedHuntId)
-                    }
-                    HuntStatus.AMBIGUOUS -> {
-                        val badge = outcome.candidates.size.coerceAtLeast(1).toString()
-                        flashResultState(HuntButtonVisualState.SUCCESS_AMBIGUOUS, badge = badge, lastHuntId = savedHuntId)
-                    }
-                    HuntStatus.NOT_FOUND, HuntStatus.ERROR -> {
-                        flashResultState(HuntButtonVisualState.ERROR, lastHuntId = savedHuntId)
-                    }
-                    HuntStatus.PROCESSING -> {
-                        flashResultState(HuntButtonVisualState.IDLE, lastHuntId = savedHuntId)
-                    }
-                }
+                persistAndNotifySingleOutcome(outcome, thumbnailPath, frameCount = usableFrames.size, allowHeadsUp = allowHeadsUp)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Unexpected hunt pipeline error", e)
-                val errEntity = HuntEntity(
-                    title = "خطأ أثناء الصيد",
-                    summary = e.localizedMessage ?: "حدث خطأ غير متوقع.",
-                    status = HuntStatus.ERROR.name,
-                    errorMessage = e.localizedMessage
-                )
-                val id = runCatching { huntRepository.insertHunt(errEntity) }.getOrNull()
-                if (id != null) {
-                    SaydNotificationManager.showHuntResultNotification(
-                        this@HuntForegroundService,
-                        errEntity.copy(id = id),
-                        allowHeadsUp
-                    )
-                }
-                flashResultState(HuntButtonVisualState.ERROR, lastHuntId = id ?: savedHuntId)
+                flashResultState(HuntButtonVisualState.ERROR)
             } finally {
                 floatingButton?.setVisibleForCapture(true)
                 capturedFrames.forEach { if (!it.isRecycled) it.recycle() }
@@ -428,6 +678,51 @@ class HuntForegroundService : Service() {
                     getString(R.string.notif_service_text)
                 )
             }
+        }
+    }
+
+    private suspend fun persistAndNotifySingleOutcome(
+        outcome: com.example.ai.HuntOutcome,
+        thumbnailPath: String?,
+        frameCount: Int,
+        allowHeadsUp: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val entityToSave = HuntEntity(
+            title = outcome.title,
+            url = outcome.url,
+            domain = outcome.domain,
+            ocrText = outcome.ocrText,
+            searchQuery = outcome.searchQuery,
+            summary = outcome.summary,
+            status = outcome.status.name,
+            candidatesJson = CandidateCodec.encode(outcome.candidates),
+            httpStatus = outcome.httpStatus,
+            sourceType = outcome.sourceType,
+            thumbnailPath = thumbnailPath,
+            frameCount = frameCount,
+            errorMessage = outcome.errorMessage,
+            createdAt = now,
+            updatedAt = now
+        )
+        val savedHuntId = huntRepository.insertHunt(entityToSave)
+        val persisted = entityToSave.copy(id = savedHuntId)
+
+        SaydNotificationManager.showHuntResultNotification(
+            context = this,
+            hunt = persisted,
+            allowHeadsUpForHigh = allowHeadsUp
+        )
+
+        when (outcome.status) {
+            HuntStatus.HIGH_CONFIDENCE -> flashResultState(HuntButtonVisualState.SUCCESS_HIGH, lastHuntId = savedHuntId)
+            HuntStatus.AMBIGUOUS -> flashResultState(
+                HuntButtonVisualState.SUCCESS_AMBIGUOUS,
+                badge = outcome.candidates.size.coerceAtLeast(1).toString(),
+                lastHuntId = savedHuntId
+            )
+            HuntStatus.NOT_FOUND, HuntStatus.ERROR -> flashResultState(HuntButtonVisualState.ERROR, lastHuntId = savedHuntId)
+            HuntStatus.PROCESSING -> flashResultState(HuntButtonVisualState.IDLE, lastHuntId = savedHuntId)
         }
     }
 
@@ -512,9 +807,19 @@ class HuntForegroundService : Service() {
         }
     }
 
+    private fun clearWatchedFrames() {
+        watchedFrames.forEach { if (!it.isRecycled) it.recycle() }
+        watchedFrames.clear()
+    }
+
     private fun failAndStop(reason: String) {
         Log.e(TAG, reason)
         Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        regionOverlay?.dismiss()
+        regionOverlay = null
+        isWatchingVideo = false
+        watchJob?.cancel()
+        clearWatchedFrames()
         releaseProjection()
         floatingButton?.hide()
         floatingButton = null
@@ -534,6 +839,11 @@ class HuntForegroundService : Service() {
 
     private fun stopHuntingAndSelf() {
         activeHuntJob?.cancel()
+        watchJob?.cancel()
+        isWatchingVideo = false
+        clearWatchedFrames()
+        regionOverlay?.dismiss()
+        regionOverlay = null
         resetButtonJob?.cancel()
         floatingButton?.hide()
         floatingButton = null
@@ -546,6 +856,9 @@ class HuntForegroundService : Service() {
     override fun onDestroy() {
         settingsJob?.cancel()
         activeHuntJob?.cancel()
+        watchJob?.cancel()
+        clearWatchedFrames()
+        regionOverlay?.dismiss()
         resetButtonJob?.cancel()
         floatingButton?.hide()
         releaseProjection()

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class HuntButtonVisualState {
     IDLE,
     CAPTURING,
+    WATCHING,
     PROCESSING,
     SUCCESS_HIGH,
     SUCCESS_AMBIGUOUS,

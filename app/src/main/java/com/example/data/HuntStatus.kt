@@ -25,7 +25,11 @@ data class CandidateLink(
     val httpStatus: Int? = null,
     val verifiedTitle: String? = null,
     val isReachable: Boolean = false,
-    val score: Int = 0
+    val score: Int = 0,
+    val verifiedAt: Long = 0L,
+    val isBotProtected: Boolean = false,
+    val isSoft404: Boolean = false,
+    val googleQuery: String? = null
 )
 
 object CandidateCodec {
@@ -41,6 +45,10 @@ object CandidateCodec {
                 .put("verifiedTitle", item.verifiedTitle ?: JSONObject.NULL)
                 .put("isReachable", item.isReachable)
                 .put("score", item.score)
+                .put("verifiedAt", item.verifiedAt)
+                .put("isBotProtected", item.isBotProtected)
+                .put("isSoft404", item.isSoft404)
+                .put("googleQuery", item.googleQuery ?: JSONObject.NULL)
             array.put(obj)
         }
         return array.toString()
@@ -63,7 +71,11 @@ object CandidateCodec {
                     httpStatus = if (obj.isNull("httpStatus")) null else obj.optInt("httpStatus"),
                     verifiedTitle = if (obj.isNull("verifiedTitle")) null else obj.optString("verifiedTitle").takeIf { it.isNotBlank() },
                     isReachable = obj.optBoolean("isReachable", false),
-                    score = obj.optInt("score", 0)
+                    score = obj.optInt("score", 0),
+                    verifiedAt = obj.optLong("verifiedAt", 0L),
+                    isBotProtected = obj.optBoolean("isBotProtected", false),
+                    isSoft404 = obj.optBoolean("isSoft404", false),
+                    googleQuery = if (obj.isNull("googleQuery")) null else obj.optString("googleQuery").takeIf { it.isNotBlank() }
                 )
             }
         } catch (_: Exception) {

@@ -129,9 +129,9 @@ fun HuntStatusBadge(
 ) {
     val (label, bg, fg, icon) = when (status) {
         HuntStatus.HIGH_CONFIDENCE -> {
-            val suffix = if (httpStatus != null) " • $httpStatus" else ""
+            val suffix = if (httpStatus != null && httpStatus in 200..399) " • $httpStatus" else ""
             Quad(
-                "مؤكد$suffix",
+                "مصدر نشط$suffix",
                 VerifiedGreen.copy(alpha = 0.14f),
                 VerifiedGreen,
                 Icons.Rounded.CheckCircle
@@ -346,9 +346,9 @@ fun formatShortTime(timestamp: Long): String {
 }
 
 fun sourceLabelArabic(source: String): String = when (source) {
-    "ocr_url" -> "رابط مقروء مباشرة من الفريم"
-    "google_search" -> "بحث Google"
-    "web_search" -> "بحث الويب"
+    "ocr_url" -> "رابط مباشر من الفريم"
+    "google_search" -> "Google Search (مصدر موثّق)"
+    "web_search" -> "بحث ويب بديل (DuckDuckGo)"
     "user_picked" -> "اختيارك اليدوي"
     else -> "غير محدد"
 }

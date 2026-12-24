@@ -181,6 +181,11 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                         color = Color(0xFFF9F6EE)
                                     )
+                                    Text(
+                                        text = "مربوط بـ Google Search الحي + فحص HTTP مباشر",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFE7F6EA)
+                                    )
                                 }
                             }
 
@@ -245,6 +250,42 @@ fun HomeScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // 1b. Floating Button 3 Modes Quick Guide
+            item {
+                SaydClayCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "أوضاع الزرار العائم",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "• ضغطة واحدة: التقاط فوري للفريم (أو 2–3 فريمات بفاصل نصف ثانية).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "• ضغطة مطوّلة ← تحديد جزء من الشاشة: تسحب مربع على الاسم أو الرابط بس ويصطاده بدقة أعلى.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "• ضغطة مطوّلة ← شوف الفيديو كله: يراقب لقطات الفيديو (كل 1.5 ثانية حتى 12 لقطة مختلفة)، ولما تدوس الزرار تاني يحللهم ويطلّعلك كل اللينكات باسم عربي بسيط.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }

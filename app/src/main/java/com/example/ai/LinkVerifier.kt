@@ -84,7 +84,8 @@ object LinkVerifier {
         rawTitle: String,
         rawUrl: String,
         source: String,
-        targetName: String
+        targetName: String,
+        googleQuery: String? = null
     ): CandidateLink? = withContext(Dispatchers.IO) {
         val normalized = normalizeCandidateUrl(rawUrl) ?: return@withContext null
         var finalUrl = normalized
@@ -92,6 +93,9 @@ object LinkVerifier {
         var pageTitle: String? = null
         var ogSiteName: String? = null
         var reachable = false
+        var soft404 = false
+        var botProtected = false
+        val verifiedAt = System.currentTimeMillis()
 
         try {
             val request = Request.Builder()
@@ -104,8 +108,9 @@ object LinkVerifier {
 
             client.newCall(request).execute().use { response ->
                 statusCode = response.code
-                finalUrl = response.request.url.toString()
+                finalUrl = stripTrackingParams(response.request.url.toString())
                 reachable = response.code in 200..399
+                botProtected = response.code == 403 || response.code == 429
 
                 val contentType = response.header("Content-Type").orEmpty().lowercase()
                 if (contentType.contains("html") || contentType.isBlank()) {
@@ -138,6 +143,12 @@ object LinkVerifier {
                                     .trim()
                                     .take(60)
                             }
+                            if (reachable) {
+                                soft404 = looksLikeDeadOrParkedPage(pageTitle, ogSiteName)
+                                if (soft404) {
+                                    reachable = false
+                                }
+                            }
                         }
                     }
                 }
@@ -146,9 +157,9 @@ object LinkVerifier {
             Log.w(TAG, "HTTP verification failed for $normalized: ${e.message}")
         }
 
-        // Discard unresolved Vertex redirect URLs if redirect never happened
+        // Never return unresolved Vertex AI Search redirect wrapper links
         val domain = CandidateCodec.extractDomain(finalUrl)
-        if (domain.endsWith("vertexaisearch.cloud.google.com") && !reachable) {
+        if (domain.endsWith("vertexaisearch.cloud.google.com")) {
             return@withContext null
         }
 
@@ -160,7 +171,9 @@ object LinkVerifier {
             url = finalUrl,
             source = source,
             httpStatus = statusCode,
-            reachable = reachable
+            reachable = reachable,
+            botProtected = botProtected,
+            soft404 = soft404
         )
 
         CandidateLink(
@@ -171,7 +184,11 @@ object LinkVerifier {
             httpStatus = statusCode,
             verifiedTitle = pageTitle ?: ogSiteName,
             isReachable = reachable,
-            score = score
+            score = score,
+            verifiedAt = verifiedAt,
+            isBotProtected = botProtected,
+            isSoft404 = soft404,
+            googleQuery = googleQuery
         )
     }
 
@@ -212,6 +229,45 @@ object LinkVerifier {
             results
         }
 
+    private fun stripTrackingParams(url: String): String {
+        return try {
+            val uri = java.net.URI(url)
+            val rawQuery = uri.rawQuery ?: return url
+            val trackingPrefixes = listOf("utm_", "fbclid", "gclid", "mc_cid", "mc_eid")
+            val kept = rawQuery.split("&")
+                .filter { param ->
+                    val key = param.substringBefore("=").lowercase()
+                    trackingPrefixes.none { prefix -> key == prefix || key.startsWith(prefix) }
+                }
+            val newQuery = if (kept.isEmpty()) null else kept.joinToString("&")
+            java.net.URI(uri.scheme, uri.authority, uri.path, newQuery, uri.fragment).toString()
+        } catch (_: Exception) {
+            url
+        }
+    }
+
+    private fun looksLikeDeadOrParkedPage(pageTitle: String?, ogSiteName: String?): Boolean {
+        val text = listOfNotNull(pageTitle, ogSiteName).joinToString(" ").lowercase().trim()
+        if (text.isBlank()) return false
+        val deadPatterns = listOf(
+            "404 not found",
+            "page not found",
+            "error 404",
+            "error 410",
+            "410 gone",
+            "this page could not be found",
+            "domain for sale",
+            "buy this domain",
+            "parked domain",
+            "account suspended",
+            "الصفحة غير موجودة",
+            "خطأ 404"
+        )
+        return deadPatterns.any { text.contains(it) } ||
+            text == "404" ||
+            text == "not found"
+    }
+
     private fun unwrapDuckDuckGoUrl(href: String): String? {
         val cleaned = decodeHtml(href)
         val uddgIndex = cleaned.indexOf("uddg=")
@@ -235,19 +291,23 @@ object LinkVerifier {
         url: String,
         source: String,
         httpStatus: Int?,
-        reachable: Boolean
+        reachable: Boolean,
+        botProtected: Boolean,
+        soft404: Boolean
     ): Int {
         var score = 0
         when (source) {
-            "ocr_url" -> score += 50
-            "google_search" -> score += 28
-            "web_search" -> score += 16
+            "ocr_url" -> score += 48
+            "google_search" -> score += 40
+            "web_search" -> score += 12
         }
 
-        if (reachable) {
-            score += 32
-        } else if (httpStatus == 403 || httpStatus == 429) {
-            score += 12
+        when {
+            soft404 -> score -= 120
+            reachable -> score += 36
+            botProtected -> score += 10
+            httpStatus == 404 || httpStatus == 410 || (httpStatus != null && httpStatus >= 500) -> score -= 100
+            else -> score -= 40
         }
 
         val normalizedTarget = targetName.lowercase().replace(Regex("[^a-z0-9\\u0600-\\u06FF]+"), "")

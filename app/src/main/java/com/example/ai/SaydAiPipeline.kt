@@ -92,10 +92,40 @@ class SaydAiPipeline {
         )
     )
 
+    private val multiExtractionSchema = Schema.obj(
+        properties = mapOf(
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "targetName" to Schema.string(description = "Exact brand, app, website, tool, product, or repo name"),
+                        "simpleName" to Schema.string(description = "Very short simple Arabic label (3-5 words max), e.g. 'أداة تصميم شعارات' or 'موقع إزالة الخلفية'"),
+                        "ocrText" to Schema.string(description = "Exact text snippet read from the video frame for this item"),
+                        "visibleUrls" to Schema.array(
+                            items = Schema.string(),
+                            description = "ONLY literal URLs/domains physically printed in the frame for this item"
+                        ),
+                        "searchQuery" to Schema.string(description = "Focused query to locate the official link for this item")
+                    )
+                ),
+                description = "All distinct websites, apps, AI tools, products, or resources seen anywhere across the collected video frames (max 6 unique items)"
+            ),
+            "note" to Schema.string(description = "Short honest Arabic note if nothing clear was seen")
+        )
+    )
+
     private fun extractionConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = extractionSchema
         maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun multiExtractionConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = multiExtractionSchema
+        maxOutputTokens = 6144
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -119,6 +149,20 @@ class SaydAiPipeline {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = extractionConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val primaryMultiExtractModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = multiExtractionConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackMultiExtractModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = multiExtractionConfig(ThinkingLevel.MINIMAL)
         )
     }
 
@@ -171,6 +215,127 @@ class SaydAiPipeline {
         }
 
         return searchAndVerify(extraction)
+    }
+
+    /**
+     * Whole-video multi-link analysis: inspects up to 12 distinct sampled video frames,
+     * finds every unique website/app/tool/product shown on screen, gives each one a
+     * simple Arabic name, then runs real search + HTTP verification for each item.
+     */
+    suspend fun huntMultiFromVideoFrames(frames: List<Bitmap>): List<HuntOutcome> {
+        if (frames.isEmpty()) {
+            return listOf(errorOutcome("لم تُلتقط أي فريمات من الفيديو.", "Empty multi frame list"))
+        }
+
+        val promptContent = content {
+            text(
+                """
+                You are analyzing a sequence of distinct frames sampled across a whole reel/video for SAYD.
+                Find EVERY UNIQUE website, app, AI tool, software, product, GitHub repo, or resource mentioned visually anywhere in the video frames (maximum 6 unique items, deduplicated!).
+                Rules:
+                1. Ignore social media UI buttons/counts/status bars.
+                2. For each unique item:
+                   - targetName: exact original brand/site/app name.
+                   - simpleName: a very short, plain Arabic label (2-5 words) describing what it is simply (e.g. 'موقع إزالة الخلفية', 'تطبيق مونتاج فيديو', 'أداة تصميم صور').
+                   - visibleUrls: ONLY literal URLs/domains physically printed in the frames. NEVER guess a URL.
+                   - searchQuery: focused query to find its official page.
+                   - ocrText: exact snippet read from the frame.
+                3. If nothing clear appears in any frame, return items=[] and explain honestly in Arabic in note.
+                """.trimIndent()
+            )
+            frames.take(12).forEach { bitmap ->
+                image(bitmap)
+            }
+        }
+
+        val rawResponse = try {
+            runWithFallback(primaryMultiExtractModel, fallbackMultiExtractModel) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Multi-frame extraction timed out", e)
+            return listOf(errorOutcome("انتهى وقت تحليل فريمات الفيديو. جرّب مقطعاً أقصر أو تأكد من الإنترنت.", e.message))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Multi-frame extraction failed", e)
+            return listOf(errorOutcome(formatReadableAiError(e), e.localizedMessage))
+        }
+
+        val jsonText = extractCleanJsonObject(rawResponse)
+        val parsed = runCatching { JSONObject(jsonText) }.getOrNull()
+            ?: return listOf(errorOutcome("تعذّرت قراءة نتائج تحليل الفيديو.", "Invalid JSON"))
+
+        val itemsArray = parsed.optJSONArray("items")
+        val extractions = mutableListOf<Pair<String, ExtractionResult>>() // simpleName to ExtractionResult
+        if (itemsArray != null) {
+            val seenTargets = mutableSetOf<String>()
+            for (i in 0 until itemsArray.length()) {
+                val obj = itemsArray.optJSONObject(i) ?: continue
+                val targetName = obj.optString("targetName").trim()
+                val simpleName = obj.optString("simpleName").trim()
+                val ocrText = obj.optString("ocrText").trim()
+                val query = obj.optString("searchQuery").trim().ifBlank { targetName }
+                val urlsArr = obj.optJSONArray("visibleUrls")
+                val visibleUrls = mutableListOf<String>()
+                if (urlsArr != null) {
+                    for (j in 0 until urlsArr.length()) {
+                        val u = urlsArr.optString(j).trim()
+                        if (u.isNotBlank()) visibleUrls.add(u)
+                    }
+                }
+                val key = (targetName.ifBlank { query }).lowercase()
+                if (key.isBlank() || !seenTargets.add(key)) continue
+                extractions.add(
+                    simpleName to ExtractionResult(
+                        foundCandidate = true,
+                        targetName = targetName.ifBlank { simpleName.ifBlank { query } },
+                        ocrText = ocrText,
+                        visibleUrls = visibleUrls.distinct(),
+                        searchQuery = query,
+                        alternateQueries = emptyList(),
+                        note = ""
+                    )
+                )
+                if (extractions.size >= 6) break
+            }
+        }
+
+        if (extractions.isEmpty()) {
+            return listOf(
+                HuntOutcome(
+                    status = HuntStatus.NOT_FOUND,
+                    title = "لم تظهر روابط واضحة في الفيديو",
+                    url = "",
+                    domain = "",
+                    ocrText = "",
+                    searchQuery = "",
+                    summary = parsed.optString("note").ifBlank {
+                        "حلّلت ${frames.size} فريمات مختلفة ولم أجد أسماء مواقع أو أدوات واضحة على الشاشة."
+                    },
+                    candidates = emptyList(),
+                    httpStatus = null,
+                    sourceType = "none"
+                )
+            )
+        }
+
+        // Run search + real HTTP verification for each unique discovered item sequentially (safe for rate limits)
+        return extractions.map { (simpleLabel, extraction) ->
+            val result = searchAndVerify(extraction)
+            val friendlyTitle = when {
+                simpleLabel.isNotBlank() && extraction.targetName.isNotBlank() &&
+                    !simpleLabel.equals(extraction.targetName, ignoreCase = true) ->
+                    "${extraction.targetName} — $simpleLabel"
+                simpleLabel.isNotBlank() -> simpleLabel
+                else -> result.title
+            }
+            result.copy(title = friendlyTitle)
+        }
     }
 
     suspend fun reSearchFromText(
@@ -273,14 +438,25 @@ class SaydAiPipeline {
         )
     }
 
-    private suspend fun searchAndVerify(extraction: ExtractionResult): HuntOutcome = coroutineScope {
-        val rawCandidates = linkedMapOf<String, Pair<String, String>>() // normalizedLowerUrl -> (title, source)
+    private data class GroundingSearchResult(
+        val sources: List<Pair<String, String>>,
+        val executedQueries: List<String>,
+        val groundedNote: String,
+        val errorMessage: String? = null
+    )
 
-        // 1. Highest priority: literal URLs physically printed in the frame(s)
+    private suspend fun searchAndVerify(extraction: ExtractionResult): HuntOutcome = coroutineScope {
+        val rawCandidates = linkedMapOf<String, Triple<String, String, String?>>() // normalizedLowerUrl -> (title, source, googleQuery)
+        val executedGoogleQueries = mutableListOf<String>()
+        var groundedNote = ""
+        var googleError: String? = null
+        var googleAttempted = false
+
+        // 1. Capture literal URLs physically printed in the frame(s) — still cross-verified with HTTP + Google Search!
         extraction.visibleUrls.forEach { rawUrl ->
             val normalized = LinkVerifier.normalizeCandidateUrl(rawUrl) ?: return@forEach
             val label = extraction.targetName.ifBlank { CandidateCodec.extractDomain(normalized) }
-            rawCandidates.putIfAbsent(normalized.lowercase(), label to "ocr_url")
+            rawCandidates.putIfAbsent(normalized.lowercase(), Triple(label, "ocr_url", null))
         }
 
         val primaryQuery = extraction.searchQuery.ifBlank { extraction.targetName }.trim()
@@ -289,102 +465,149 @@ class SaydAiPipeline {
             .filter { it.isNotBlank() }
             .distinct()
 
-        // 2. Real Google Search Grounding via Firebase AI Logic
+        // 2. Always query Google Search Grounding (live Google index) when we have a query
+        var googleSourceCount = 0
         if (primaryQuery.isNotBlank()) {
-            try {
-                val groundingResults = searchWithGoogleGrounding(primaryQuery, extraction.targetName)
-                groundingResults.forEach { (title, url) ->
-                    val normalized = LinkVerifier.normalizeCandidateUrl(url) ?: return@forEach
-                    rawCandidates.putIfAbsent(normalized.lowercase(), title to "google_search")
+            googleAttempted = true
+            val primaryGrounding = searchWithGoogleGrounding(primaryQuery, extraction.targetName)
+            executedGoogleQueries.addAll(primaryGrounding.executedQueries)
+            if (primaryGrounding.groundedNote.isNotBlank()) {
+                groundedNote = primaryGrounding.groundedNote
+            }
+            if (primaryGrounding.errorMessage != null) {
+                googleError = primaryGrounding.errorMessage
+            }
+            primaryGrounding.sources.forEach { (title, url) ->
+                val normalized = LinkVerifier.normalizeCandidateUrl(url) ?: return@forEach
+                val usedQuery = primaryGrounding.executedQueries.firstOrNull() ?: primaryQuery
+                if (rawCandidates.putIfAbsent(normalized.lowercase(), Triple(title, "google_search", usedQuery)) == null) {
+                    googleSourceCount++
+                } else {
+                    val existing = rawCandidates[normalized.lowercase()]
+                    if (existing != null && existing.second == "ocr_url") {
+                        rawCandidates[normalized.lowercase()] = existing.copy(third = usedQuery)
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Primary Google Search grounding failed: ${e.message}")
             }
 
-            // Try backup alternate query if fewer than 2 candidates were found
-            if (rawCandidates.size < 2 && queriesToTry.size > 1) {
-                try {
-                    val backupResults = searchWithGoogleGrounding(queriesToTry[1], extraction.targetName)
-                    backupResults.forEach { (title, url) ->
-                        val normalized = LinkVerifier.normalizeCandidateUrl(url) ?: return@forEach
-                        rawCandidates.putIfAbsent(normalized.lowercase(), title to "google_search")
+            // Try backup query on Google Search if fewer than 2 Google sources were returned
+            if (googleSourceCount < 2 && queriesToTry.size > 1) {
+                val backupGrounding = searchWithGoogleGrounding(queriesToTry[1], extraction.targetName)
+                executedGoogleQueries.addAll(backupGrounding.executedQueries)
+                if (groundedNote.isBlank() && backupGrounding.groundedNote.isNotBlank()) {
+                    groundedNote = backupGrounding.groundedNote
+                }
+                if (googleError == null && backupGrounding.errorMessage != null) {
+                    googleError = backupGrounding.errorMessage
+                }
+                backupGrounding.sources.forEach { (title, url) ->
+                    val normalized = LinkVerifier.normalizeCandidateUrl(url) ?: return@forEach
+                    val usedQuery = backupGrounding.executedQueries.firstOrNull() ?: queriesToTry[1]
+                    if (rawCandidates.putIfAbsent(normalized.lowercase(), Triple(title, "google_search", usedQuery)) == null) {
+                        googleSourceCount++
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Backup Google Search grounding failed: ${e.message}")
                 }
             }
         }
 
-        // 3. Real DuckDuckGo HTML search fallback if grounding returned fewer than 2 URLs
-        if (rawCandidates.size < 2 && primaryQuery.isNotBlank()) {
+        val finalQueryDisplay = executedGoogleQueries.distinct().firstOrNull() ?: primaryQuery
+
+        // 3. Last-resort fallback ONLY if Google Search returned 0 usable URLs (always labeled honestly as web_search)
+        if (rawCandidates.isEmpty() && primaryQuery.isNotBlank()) {
             val ddgResults = LinkVerifier.searchDuckDuckGoFallback(primaryQuery, limit = 5)
             ddgResults.forEach { (title, url) ->
                 val normalized = LinkVerifier.normalizeCandidateUrl(url) ?: return@forEach
-                rawCandidates.putIfAbsent(normalized.lowercase(), title to "web_search")
+                rawCandidates.putIfAbsent(normalized.lowercase(), Triple(title, "web_search", null))
             }
         }
 
         if (rawCandidates.isEmpty()) {
-            val title = extraction.targetName.ifBlank { "لم يُعثر على رابط" }
+            val title = extraction.targetName.ifBlank { "لم يُعثر على مصدر نشط" }
+            val honestMessage = when {
+                googleError != null -> "تعذّر الوصول لبحث Google الحي ($googleError). جرّب مرة تانية."
+                googleAttempted -> "بحث Google لم يرجّح أي رابط رسمي نشط لهذا الاسم."
+                else -> "تمت قراءة الاسم لكن لم تتوفر جملة بحث صالحة."
+            }
             return@coroutineScope HuntOutcome(
                 status = HuntStatus.NOT_FOUND,
                 title = title,
                 url = "",
                 domain = "",
                 ocrText = extraction.ocrText,
-                searchQuery = primaryQuery,
-                summary = "تمت قراءة الاسم لكن البحث لم يرجّح رابطاً حقيقياً موثوقاً.",
+                searchQuery = finalQueryDisplay,
+                summary = honestMessage,
                 candidates = emptyList(),
                 httpStatus = null,
-                sourceType = "none"
+                sourceType = "none",
+                errorMessage = googleError
             )
         }
 
-        // 4. Verify up to 6 candidates in parallel via real HTTP checks
-        val entriesToVerify = rawCandidates.entries.take(6).toList()
-        val verified = withContext(Dispatchers.IO) {
+        // 4. Verify up to 7 candidates in parallel via real HTTP checks (resolve redirects, check 200..399, reject soft-404/parked)
+        val entriesToVerify = rawCandidates.entries.take(7).toList()
+        val verifiedAll = withContext(Dispatchers.IO) {
             entriesToVerify.map { (normalizedUrl, meta) ->
                 async {
                     LinkVerifier.verifyCandidate(
                         rawTitle = meta.first,
                         rawUrl = normalizedUrl,
                         source = meta.second,
-                        targetName = extraction.targetName.ifBlank { primaryQuery }
+                        targetName = extraction.targetName.ifBlank { primaryQuery },
+                        googleQuery = meta.third
                     )
                 }
             }.awaitAll().filterNotNull()
         }
 
-        val ranked = verified
+        val deduped = verifiedAll
             .groupBy { it.url.trimEnd('/').lowercase() }
             .map { (_, group) -> group.maxByOrNull { it.score }!! }
+
+        // Keep strictly ACTIVE (HTTP 200..399 & not soft-404) first; allow 403/429 bot-protected as unconfirmed fallback;
+        // DROP dead 404/410/5xx/unreachable/soft-404 pages!
+        val activeCandidates = deduped
+            .filter { it.isReachable && !it.isSoft404 }
             .sortedByDescending { it.score }
-            .take(3)
+        val protectedCandidates = deduped
+            .filter { !it.isReachable && !it.isSoft404 && it.isBotProtected }
+            .sortedByDescending { it.score }
+
+        val ranked = (activeCandidates + protectedCandidates).take(3)
+        val droppedDeadCount = deduped.size - activeCandidates.size - protectedCandidates.size
 
         if (ranked.isEmpty()) {
+            val deadSummary = if (droppedDeadCount > 0) {
+                "تم فحص $droppedDeadCount رابط/روابط لكنها غير نشطة أو ترجع خطأ (404 / متوقفة)، لذلك لم أعتمد أياً منها."
+            } else {
+                "الروابط المكتشفة لم تكن نشطة بعد الفحص المباشر."
+            }
             return@coroutineScope HuntOutcome(
                 status = HuntStatus.NOT_FOUND,
-                title = extraction.targetName.ifBlank { "تعذّر التحقق" },
+                title = extraction.targetName.ifBlank { "لا يوجد مصدر نشط" },
                 url = "",
                 domain = "",
                 ocrText = extraction.ocrText,
-                searchQuery = primaryQuery,
-                summary = "الروابط المكتشفة لم تكن صالحة بعد الفحص.",
+                searchQuery = finalQueryDisplay,
+                summary = if (googleError != null) "$deadSummary • ملاحظة: $googleError" else deadSummary,
                 candidates = emptyList(),
                 httpStatus = null,
-                sourceType = "none"
+                sourceType = "none",
+                errorMessage = googleError
             )
         }
 
         val top = ranked.first()
         val second = ranked.getOrNull(1)
-        val clearWinner = top.isReachable &&
-            (top.source == "ocr_url" ||
-                (top.score >= 72 && (second == null || (top.score - second.score) >= 16)))
+        val isTrustedSource = top.source == "ocr_url" || top.source == "google_search"
+        val isTrulyActive = top.isReachable && !top.isSoft404
+        val exactMatchBonus = normalizedBrandMatchesDomain(
+            extraction.targetName.ifBlank { primaryQuery },
+            top.domain
+        )
+        val clearWinner = isTrulyActive && isTrustedSource && (
+            top.source == "ocr_url" ||
+                (top.score >= 76 && (second == null || (top.score - second.score) >= 14 || exactMatchBonus))
+            )
 
         val displayTitle = extraction.targetName.ifBlank { top.verifiedTitle ?: top.title }
 
@@ -395,47 +618,87 @@ class SaydAiPipeline {
                 url = top.url,
                 domain = top.domain,
                 ocrText = extraction.ocrText,
-                searchQuery = primaryQuery,
-                summary = buildHonestSummary(top, isHigh = true),
+                searchQuery = finalQueryDisplay,
+                summary = buildHonestSummary(top, isHigh = true, groundedNote = groundedNote, googleError = googleError),
                 candidates = ranked,
                 httpStatus = top.httpStatus,
-                sourceType = top.source
+                sourceType = top.source,
+                errorMessage = googleError
             )
         } else {
             val count = ranked.size
+            val ambiguousNote = when {
+                !isTrulyActive && top.isBotProtected ->
+                    "المصدر من بحث Google لكن السيرفر يحمي نفسه من الفحص التلقائي (HTTP ${top.httpStatus}) — افتحه للتأكد."
+                top.source == "web_search" ->
+                    "تم استخدام بحث الويب البديل (وليس Google) — راجع النتيجة قبل الاعتماد."
+                else ->
+                    "وجدت $count ${if (count == 1) "نتيجة محتملة" else "نتائج محتملة"} — افتح التفاصيل لاختيار الصح."
+            }
+            val combinedSummary = listOfNotNull(
+                ambiguousNote,
+                googleError?.let { "تنبيه Google: $it" }
+            ).joinToString(" • ")
+
             HuntOutcome(
                 status = HuntStatus.AMBIGUOUS,
                 title = displayTitle,
                 url = top.url,
                 domain = top.domain,
                 ocrText = extraction.ocrText,
-                searchQuery = primaryQuery,
-                summary = "وجدت $count ${if (count == 1) "نتيجة محتملة غير مؤكدة" else "نتائج محتملة"} — افتح التفاصيل لاختيار الصح.",
+                searchQuery = finalQueryDisplay,
+                summary = combinedSummary,
                 candidates = ranked,
                 httpStatus = top.httpStatus,
-                sourceType = top.source
+                sourceType = top.source,
+                errorMessage = googleError
             )
         }
+    }
+
+    private fun normalizedBrandMatchesDomain(targetName: String, domain: String): Boolean {
+        val normalizedTarget = targetName.lowercase().replace(Regex("[^a-z0-9\\u0600-\\u06FF]+"), "")
+        val normalizedDomain = domain.lowercase().substringBeforeLast('.').replace("-", "").replace(".", "")
+        return normalizedTarget.length >= 3 && normalizedDomain == normalizedTarget
     }
 
     private suspend fun searchWithGoogleGrounding(
         query: String,
         targetName: String
-    ): List<Pair<String, String>> {
+    ): GroundingSearchResult {
         val searchPrompt = """
-            Find the exact official website, app store page, GitHub repo, or official product page for: "$query" (target name: "$targetName").
-            Use Google Search and focus strictly on official/primary sources.
-            Reply with one short Arabic sentence.
+            Use Google Search to find the official, currently ACTIVE website, official app store page, GitHub repository, or primary official source for: "$query" (target name: "$targetName").
+            Rules:
+            - Rely strictly on live Google Search results.
+            - Prefer authoritative official domains over blogs, rumors, or aggregators.
+            - Do NOT invent or type URLs manually.
+            - Return one short plain Arabic sentence confirming what the official source is (20 words max).
         """.trimIndent()
 
-        val response = runWithFallback(primarySearchModel, fallbackSearchModel) { model ->
-            model.generateContent(searchPrompt)
+        val response = try {
+            runWithFallback(primarySearchModel, fallbackSearchModel) { model ->
+                model.generateContent(searchPrompt)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Google Search grounding failed for '$query': ${e.message}")
+            return GroundingSearchResult(
+                sources = emptyList(),
+                executedQueries = emptyList(),
+                groundedNote = "",
+                errorMessage = formatReadableGroundingError(e)
+            )
         }
 
-        val chunks = response.candidates.firstOrNull()?.groundingMetadata?.groundingChunks
-            ?: return emptyList()
+        val metadata = response.candidates.firstOrNull()?.groundingMetadata
+        val chunks = metadata?.groundingChunks.orEmpty()
+        val executedQueries = metadata?.webSearchQueries.orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
 
-        return chunks.mapNotNull { chunk ->
+        val sources = chunks.mapNotNull { chunk ->
             val web = chunk.web ?: return@mapNotNull null
             val uri = web.uri?.trim().orEmpty()
             val title = web.title?.trim().orEmpty()
@@ -444,7 +707,26 @@ class SaydAiPipeline {
             } else {
                 null
             }
+        }.distinctBy { it.second.lowercase() }
+
+        // Only surface model summary text if it is backed by actual Google Search chunks
+        val groundedNote = if (sources.isNotEmpty()) {
+            response.text
+                ?.replace(Regex("https?://\\S+"), "")
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+                ?.take(140)
+                .orEmpty()
+        } else {
+            ""
         }
+
+        return GroundingSearchResult(
+            sources = sources,
+            executedQueries = executedQueries,
+            groundedNote = groundedNote,
+            errorMessage = null
+        )
     }
 
     private fun extractCleanJsonObject(raw: String): String {
@@ -453,6 +735,20 @@ class SaydAiPipeline {
         val start = trimmed.indexOf('{')
         val end = trimmed.lastIndexOf('}')
         return if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+    }
+
+    private fun formatReadableGroundingError(e: Exception): String {
+        val msg = e.localizedMessage.orEmpty()
+        return when {
+            e is UnknownHostException || msg.contains("Unable to resolve host", ignoreCase = true) ->
+                "لا يوجد اتصال إنترنت"
+            msg.contains("403", ignoreCase = true) || msg.contains("app check", ignoreCase = true) ->
+                "HTTP 403 / App Check"
+            msg.contains("429", ignoreCase = true) || msg.contains("quota", ignoreCase = true) ->
+                "حد الاستخدام المؤقت (429)"
+            e is TimeoutCancellationException -> "انتهى وقت استجابة بحث Google"
+            else -> msg.ifBlank { "خطأ في خدمة بحث Google" }.take(90)
+        }
     }
 
     private fun formatReadableAiError(e: Exception): String {
@@ -468,22 +764,33 @@ class SaydAiPipeline {
         }
     }
 
-    private fun buildHonestSummary(top: CandidateLink, isHigh: Boolean): String {
+    private fun buildHonestSummary(
+        top: CandidateLink,
+        isHigh: Boolean,
+        groundedNote: String = "",
+        googleError: String? = null
+    ): String {
         val statusText = when {
-            top.httpStatus != null && top.isReachable -> "HTTP ${top.httpStatus}"
+            top.httpStatus != null && top.isReachable && !top.isSoft404 -> "نشط • HTTP ${top.httpStatus}"
+            top.isBotProtected && top.httpStatus != null -> "محمي • HTTP ${top.httpStatus}"
             top.httpStatus != null -> "رد السيرفر بـ ${top.httpStatus}"
             else -> "لم يكتمل فحص HTTP"
         }
         val sourceLabel = when (top.source) {
-            "ocr_url" -> "رابط مقروء مباشرة من الفريم"
-            "google_search" -> "بحث Google"
-            else -> "بحث الويب"
+            "ocr_url" -> if (top.googleQuery != null) "رابط مباشر من الفريم ومؤكد عبر Google" else "رابط مباشر من الفريم"
+            "google_search" -> "Google Search (مصدر موثّق)"
+            else -> "بحث ويب بديل"
         }
-        return if (isHigh) {
+        val head = if (isHigh) {
             "تم التحقق ($statusText) • $sourceLabel"
         } else {
             "نتيجة محتملة ($statusText) • $sourceLabel"
         }
+        val extras = listOfNotNull(
+            groundedNote.takeIf { it.isNotBlank() && top.source == "google_search" },
+            googleError?.let { "ملاحظة Google: $it" }
+        )
+        return (listOf(head) + extras).joinToString(" — ")
     }
 
     private fun extractUrlsFromText(text: String): List<String> {

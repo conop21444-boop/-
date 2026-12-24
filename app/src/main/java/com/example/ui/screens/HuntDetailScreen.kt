@@ -267,6 +267,35 @@ fun HuntDetailScreen(
                             }
                         }
 
+                        val hasGoogleSource = hunt.sourceType == "google_search" ||
+                            candidates.any { it.source == "google_search" || !it.googleQuery.isNullOrBlank() }
+
+                        if (hasGoogleSource) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = VerifiedGreen.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, VerifiedGreen.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        tint = VerifiedGreen,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "مدعوم بفهرس Google Search الحي",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = VerifiedGreen
+                                    )
+                                }
+                            }
+                        }
+
                         if (hunt.sourceType != "none") {
                             Text(
                                 text = "المصدر: ${sourceLabelArabic(hunt.sourceType)} • عدد الفريمات: ${hunt.frameCount}",
@@ -285,7 +314,7 @@ fun HuntDetailScreen(
                         text = if (hunt.statusEnum == HuntStatus.AMBIGUOUS) {
                             stringResource(R.string.detail_candidates_title)
                         } else {
-                            "الروابط اللي اتفحصت (${candidates.size})"
+                            "المصادر التي تم فحصها (${candidates.size})"
                         },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onBackground
@@ -345,15 +374,43 @@ fun HuntDetailScreen(
                             )
 
                             val httpLine = when {
-                                candidate.isReachable && candidate.httpStatus != null -> "رد السيرفر: HTTP ${candidate.httpStatus} (متاح)"
-                                candidate.httpStatus != null -> "رد السيرفر: HTTP ${candidate.httpStatus} (لم يتأكد الفتح التلقائي)"
-                                else -> "تعذّر تأكيد الاتصال المباشر بالموقع"
+                                candidate.isReachable && !candidate.isSoft404 && candidate.httpStatus != null ->
+                                    "نشط ومتاح الآن (HTTP ${candidate.httpStatus})"
+                                candidate.isBotProtected && candidate.httpStatus != null ->
+                                    "محمي بجدار حماية (HTTP ${candidate.httpStatus}) — افتحه للتأكد"
+                                candidate.isSoft404 ->
+                                    "صفحة غير متاحة أو متوقفة"
+                                candidate.httpStatus != null ->
+                                    "رد السيرفر: HTTP ${candidate.httpStatus} (غير مؤكد)"
+                                else ->
+                                    "تعذّر تأكيد الاتصال المباشر بالموقع"
+                            }
+                            val statusTint = when {
+                                candidate.isReachable && !candidate.isSoft404 -> VerifiedGreen
+                                candidate.isBotProtected -> AmbiguousAmber
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                             Text(
                                 text = "${sourceLabelArabic(candidate.source)} • $httpLine",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = statusTint
                             )
+                            if (candidate.verifiedAt > 0L) {
+                                Text(
+                                    text = "آخر فحص مباشر: ${formatShortTime(candidate.verifiedAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (!candidate.googleQuery.isNullOrBlank()) {
+                                Text(
+                                    text = "استعلام Google: ${candidate.googleQuery}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
