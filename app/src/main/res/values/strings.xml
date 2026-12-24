@@ -1,87 +1,92 @@
 <resources>
-    <string name="app_name">يا عم اتكلم عربي</string>
+    <string name="app_name">SAYD</string>
 
     <!-- Navigation -->
-    <string name="nav_home">الرئيسية</string>
-    <string name="nav_history">أهم الكلمات</string>
+    <string name="nav_hunt">الصيد</string>
+    <string name="nav_library">المكتبة</string>
     <string name="nav_settings">الإعدادات</string>
     <string name="nav_developer">عن المطور</string>
 
     <!-- Notifications -->
-    <string name="notif_channel_name">الاستماع لصوت الفيديو</string>
-    <string name="notif_channel_desc">إشعار دائم يتيح التحكم في الاستماع لصوت الفيديو الداخلي وإيقافه.</string>
-    <string name="notif_title_listening">يا عم اتكلم عربي شغّال</string>
-    <string name="notif_title_paused">الاستماع متوقف مؤقتاً</string>
-    <string name="notif_text_listening">يلتقط صوت الفيديو الداخلي ويشرح المصطلحات الإنجليزي</string>
-    <string name="notif_text_paused">اضغط استئناف عشان يكمل لقط الكلمات</string>
-    <string name="notif_action_pause">إيقاف مؤقت</string>
-    <string name="notif_action_resume">استئناف</string>
-    <string name="notif_action_stop">إيقاف</string>
+    <string name="notif_channel_service_name">خدمة صَيد في الخلفية</string>
+    <string name="notif_channel_service_desc">إشعار صامت يبقي الزرار العائم جاهزاً لالتقاط الفريم بدون إيقاف الفيديو.</string>
+    <string name="notif_channel_silent_name">نتائج صامتة واختيارات</string>
+    <string name="notif_channel_silent_desc">إشعارات بدون صوت ولا مقاطعة للنتائج المحتملة أو التي لم يتم العثور عليها.</string>
+    <string name="notif_channel_high_name">نتائج مؤكدة (تنبيه سريع)</string>
+    <string name="notif_channel_high_desc">شريط تنبيه صامت يظهر أعلى الشاشة فقط عند تأكيد رابط حقيقي بثقة عالية.</string>
 
-    <!-- Overlay -->
-    <string name="overlay_mode_baladi">بالبلدي</string>
-    <string name="overlay_mode_fusha">فصحى</string>
-    <string name="overlay_new_video">فيديو جديد</string>
-    <string name="overlay_open_app">التطبيق</string>
-    <string name="overlay_pause">إيقاف مؤقت</string>
-    <string name="overlay_resume">استئناف</string>
-    <string name="overlay_stop">إغلاق</string>
-    <string name="overlay_status_listening">بنسمع الفيديو...</string>
-    <string name="overlay_status_speech">لقط كلام...</string>
-    <string name="overlay_status_translating">بيترجم ويشرح...</string>
-    <string name="overlay_status_paused">متوقف مؤقتاً</string>
-    <string name="overlay_panel_title">مصطلحات الفيديو الحالي</string>
-    <string name="overlay_panel_empty">لسه مفيش مصطلحات اتلقطت في الفيديو ده.\nأول ما يتقال أي مصطلح إنجليزي هيظهر هنا بالشرح والمقصد.</string>
+    <string name="notif_service_title">SAYD جاهز على الحافة</string>
+    <string name="notif_service_text">اضغط الزرار العائم في أي ريل لالتقاط الفريم والبحث في الخلفية</string>
+    <string name="notif_service_capturing">جاري التقاط الفريم...</string>
+    <string name="notif_service_processing">جاري القراءة والبحث والتحقق...</string>
+    <string name="notif_action_stop">إيقاف</string>
+    <string name="notif_action_copy">نسخ الرابط</string>
+    <string name="notif_action_details">تفاصيل</string>
+    <string name="notif_action_open_link">فتح الرابط</string>
 
     <!-- Home -->
-    <string name="home_hero_subtitle">افتح يوتيوب من هنا، وأي كلمة إنجليزي هتطلعلك 5 ثواني وتلاقيها مشروحة جوه الدائرة.</string>
-    <string name="home_start_listening">ابدأ الاستماع للفيديو</string>
-    <string name="home_stop_listening">إيقاف الاستماع</string>
-    <string name="home_browser_section">متصفح يوتيوب</string>
-    <string name="home_browser_hint">افتح يوتيوب جوه التطبيق عشان الصوت يتسمع بوضوح حتى مع السماعات</string>
+    <string name="home_tagline">القط الاسم من الريل… وخد الرابط وأنت بتسكِرول</string>
+    <string name="home_start_hunting">شغّل الصيد في الخلفية</string>
+    <string name="home_stop_hunting">إيقاف الصيد</string>
+    <string name="home_running_badge">شغّال في الخلفية</string>
+    <string name="home_stopped_badge">متوقف</string>
+    <string name="home_try_gallery">جرّب صورة من المعرض</string>
+    <string name="home_try_gallery_hint">اختبر القراءة والبحث والتحقق على لقطة شاشة بدون تشغيل الزرار العائم</string>
     <string name="home_permissions_title">تجهيز الصلاحيات</string>
-    <string name="home_perm_overlay">الظهور فوق التطبيقات</string>
+    <string name="home_perm_overlay">الزرار العائم فوق التطبيقات</string>
     <string name="home_perm_notif">الإشعارات</string>
+    <string name="home_perm_capture">التقاط الشاشة للجلسة الحالية</string>
     <string name="home_perm_grant">تفعيل</string>
     <string name="home_perm_done">جاهز</string>
-    <string name="home_current_session_title">صفحة الفيديو الحالي</string>
-    <string name="home_empty_session">لسه مفيش مصطلحات في الفيديو الحالي. شغّل الاستماع وافتح أي فيديو.</string>
+    <string name="home_burst_title">عدد الفريمات عند الضغط</string>
+    <string name="home_burst_hint">لو الاسم بيختفي بسرعة، اختار ٢ أو ٣ فريمات بفاصل نصف ثانية</string>
+    <string name="home_recent_title">آخر الصيدات</string>
+    <string name="home_view_all">كل المكتبة</string>
+    <string name="home_empty_recent">لسه ما اصطدتش حاجة. شغّل الصيد وافتح أي ريل، أو جرّب صورة من المعرض.</string>
 
-    <!-- Onboarding -->
-    <string name="onboarding_skip">لاحقاً</string>
-    <string name="onboarding_next">التالي</string>
-    <string name="onboarding_finish">يلا نبدأ</string>
-    <string name="onboarding_step1_title">مصطلح 5 ثواني ودائرة ذكية</string>
-    <string name="onboarding_step1_desc">أول ما يُقال أي مصطلح إنجليزي في الفيديو، يظهرلك 5 ثواني بهدوء ويختفي — ولو فتحت الدائرة تلاقي كل مصطلحات الفيديو مشروحة وبمقصدها.</string>
-    <string name="onboarding_step2_title">صفحة جديدة لكل فيديو</string>
-    <string name="onboarding_step2_desc">أول ما تقلب لفيديو تاني، الصفحة جوه الدائرة بتفضى تلقائي وتبدأ من جديد مع الفيديو الجديد.</string>
+    <!-- Library -->
+    <string name="library_search_hint">ابحث بالاسم أو الرابط أو النص المقروء...</string>
+    <string name="library_filter_all">الكل</string>
+    <string name="library_filter_high">مؤكد</string>
+    <string name="library_filter_ambiguous">محتاج اختيار</string>
+    <string name="library_filter_missing">غير موجود</string>
+    <string name="library_empty">مفيش نتائج في الفلتر ده حالياً.</string>
+    <string name="library_copied">اتنسخ الرابط</string>
 
-    <!-- History -->
-    <string name="history_search_hint">ابحث عن مصطلح أو معناه أو شرحه...</string>
-    <string name="history_clear_confirm_title">مسح كل الكلمات؟</string>
-    <string name="history_clear_confirm_desc">هيتم حذف كل سجل الكلمات المحفوظة على جهازك نهائياً.</string>
-    <string name="history_confirm">مسح</string>
-    <string name="history_cancel">إلغاء</string>
-    <string name="history_copied">اتنسخ المصطلح</string>
-    <string name="history_empty">لسه مفيش مصطلحات محفوظة هنا.</string>
+    <!-- Detail -->
+    <string name="detail_title">تفاصيل الصيدة</string>
+    <string name="detail_candidates_title">اختار الرابط الصح</string>
+    <string name="detail_use_link">اعتمد الرابط ده</string>
+    <string name="detail_ocr_title">النص اللي اتقرأ من الفريم</string>
+    <string name="detail_query_title">جملة البحث المستخدمة</string>
+    <string name="detail_retry">إعادة البحث والتحقق</string>
+    <string name="detail_delete">حذف الصيدة</string>
 
     <!-- Settings -->
-    <string name="settings_display_section">عرض المصطلحات</string>
-    <string name="settings_default_dialect">اللهجة الافتراضية</string>
-    <string name="settings_audio_section">التقاط صوت الفيديو</string>
-    <string name="settings_vad_sensitivity">حساسية لقط الكلام</string>
-    <string name="settings_vad_desc">بتمنع إرسال السكوت عشان مايضيعش الباقة</string>
+    <string name="settings_capture_section">التقاط الفريم</string>
+    <string name="settings_burst_label">سحب الفريمات بفاصل 0.5 ثانية</string>
+    <string name="settings_save_thumb_title">حفظ صورة مصغّرة محلياً</string>
+    <string name="settings_save_thumb_desc">بتساعدك تراجع اللقطة جوه المكتبة وبتتمسح لما تحذف الصيدة</string>
+    <string name="settings_button_section">الزرار العائم</string>
+    <string name="settings_button_size">حجم الزرار</string>
+    <string name="settings_button_opacity">شفافية الزرار</string>
+    <string name="settings_notif_section">الإشعارات</string>
+    <string name="settings_headsup_title">تنبيه سريع للنتائج المؤكدة فقط</string>
+    <string name="settings_headsup_desc">يظهر بدون صوت عشان ما يقطعش الفيديو. النتائج المحتملة تفضل صامتة دائماً.</string>
     <string name="settings_theme_section">المظهر</string>
     <string name="settings_theme_system">تلقائي</string>
     <string name="settings_theme_light">نهاري</string>
     <string name="settings_theme_dark">ليلي</string>
-    <string name="settings_guide_section">الصلاحيات والدليل</string>
-    <string name="settings_open_onboarding">إعادة عرض دليل البداية</string>
-
-    <string name="history_clear_all">مسح الكل</string>
+    <string name="settings_data_section">البيانات</string>
+    <string name="settings_clear_library">مسح المكتبة بالكامل</string>
+    <string name="settings_clear_confirm_title">مسح كل الصيدات؟</string>
+    <string name="settings_clear_confirm_desc">هيتم حذف كل الروابط والصور المصغّرة المحفوظة محلياً على جهازك نهائياً.</string>
+    <string name="action_confirm">مسح</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="cd_sayd_logo">شعار تطبيق SAYD</string>
     <string name="cd_clear_search">مسح البحث</string>
-    <string name="cd_speak_word">نطق الكلمة بالإنجليزي</string>
-    <string name="cd_copy_word">نسخ الكلمة وشرحها</string>
-    <string name="cd_delete_word">حذف الكلمة</string>
-    <string name="cd_hero_art">رسم توضيحي لموجات صوتية وترجمة فورية</string>
+    <string name="cd_copy_link">نسخ الرابط</string>
+    <string name="cd_open_link">فتح الرابط</string>
+    <string name="cd_back">رجوع</string>
+    <string name="cd_delete_hunt">حذف الصيدة</string>
 </resources>

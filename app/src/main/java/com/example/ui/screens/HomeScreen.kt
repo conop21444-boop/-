@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,70 +21,74 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.AppSettings
-import com.example.data.TranslatedWord
-import com.example.data.WordSource
-import com.example.service.OverlayRuntimeState
-import com.example.ui.components.PermissionSnapshot
-import com.example.ui.components.WordCard
+import com.example.data.HuntEntity
+import com.example.data.SaydSettings
+import com.example.service.ServiceSnapshot
+import com.example.ui.GalleryScanState
+import com.example.ui.components.ClayLogoBadge
+import com.example.ui.components.CrosshairReticleIcon
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.HuntItemCard
+import com.example.ui.components.SaydClayCard
+import com.example.ui.components.SectionHeaderRow
+import com.example.ui.theme.CrosshairOrange
+import com.example.ui.theme.HunterGreenDeep
+import com.example.ui.theme.SkyBlueSecondary
+import com.example.ui.theme.SkyBlueSoft
+import com.example.ui.theme.VerifiedGreen
 
 @Composable
 fun HomeScreen(
-    settings: AppSettings,
-    overlayState: OverlayRuntimeState,
-    permissions: PermissionSnapshot,
-    onStartListening: () -> Unit,
-    onStopListening: () -> Unit,
-    onOpenBrowserUrl: (String) -> Unit,
-    onRequestOverlay: () -> Unit,
-    onRequestNotifications: () -> Unit,
-    onToggleDialect: () -> Unit,
-    onStartNewVideoSession: () -> Unit,
-    onSpeakWord: (String) -> Unit,
-    onCopyWord: (TranslatedWord) -> Unit
+    settings: SaydSettings,
+    serviceState: ServiceSnapshot,
+    recentHunts: List<HuntEntity>,
+    galleryScanState: GalleryScanState,
+    hasOverlayPermission: Boolean,
+    hasNotificationPermission: Boolean,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onStartHunting: () -> Unit,
+    onStopHunting: () -> Unit,
+    onPickGalleryImage: () -> Unit,
+    onSelectBurstCount: (Int) -> Unit,
+    onOpenLibrary: () -> Unit,
+    onOpenHuntDetails: (Long) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCopyUrl: (String) -> Unit
 ) {
-    val rmsAnimated by animateFloatAsState(
-        targetValue = if (overlayState.isRunning && !overlayState.isPaused) overlayState.rmsNormalized else 0f,
-        label = "rms_meter"
-    )
-
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -94,297 +96,246 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
                 .testTag("home_screen"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Hero Banner Card
+            // 1. SAYD Clay-Craft Hero Card inspired directly by logo colors (Sky Blue -> Hunter Green -> Sand)
             item {
-                Card(
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    shape = RoundedCornerShape(28.dp),
+                    border = BorderStroke(1.5.dp, SkyBlueSoft.copy(alpha = 0.7f)),
+                    shadowElevation = 4.dp
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(172.dp)
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.cairo_hero_banner),
-                            contentDescription = stringResource(R.string.cd_hero_art),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color(0xDD073E41),
-                                            Color(0xBB0D7377),
-                                            Color(0x440D7377)
-                                        )
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        SkyBlueSecondary,
+                                        SkyBlueSoft,
+                                        HunterGreenDeep
                                     )
                                 )
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
+                            )
+                            .padding(20.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color(0x44FFFFFF)
+                                ClayLogoBadge(size = 76.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "SAYD",
+                                            style = MaterialTheme.typography.headlineMedium.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = 1.sp
+                                            ),
+                                            color = Color.White
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (serviceState.isRunning) {
+                                                VerifiedGreen
+                                            } else {
+                                                Color.Black.copy(alpha = 0.30f)
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (serviceState.isRunning) Color(0xFFA7F3B5) else Color(0xFFE5DED0)
+                                                        )
+                                                )
+                                                Text(
+                                                    text = stringResource(
+                                                        if (serviceState.isRunning) R.string.home_running_badge else R.string.home_stopped_badge
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     Text(
-                                        text = when {
-                                            overlayState.isRunning && overlayState.isPaused -> "متوقف مؤقتاً"
-                                            overlayState.isRunning -> "شغّال دلوقتي"
-                                            else -> "جاهز للاستماع"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onToggleDialect() }
-                                        .testTag("home_dialect_toggle")
-                                ) {
-                                    Text(
-                                        text = settings.defaultDialect.labelAr,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        text = stringResource(R.string.home_tagline),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = Color(0xFFF9F6EE)
                                     )
                                 }
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = Color.White
+                            // Primary Action: Start / Stop Background Hunt Service
+                            Button(
+                                onClick = {
+                                    if (serviceState.isRunning) onStopHunting() else onStartHunting()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("toggle_hunt_service_button"),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (serviceState.isRunning) CrosshairOrange else Color(0xFFFFFCF5),
+                                    contentColor = if (serviceState.isRunning) Color.White else HunterGreenDeep
+                                ),
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (serviceState.isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = stringResource(R.string.home_hero_subtitle),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFF2FBFB)
+                                    text = stringResource(
+                                        if (serviceState.isRunning) R.string.home_stop_hunting else R.string.home_start_hunting
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
+                            }
+
+                            if (serviceState.isRunning && serviceState.statusText.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CrosshairReticleIcon(
+                                        modifier = Modifier.size(18.dp),
+                                        ringColor = Color(0xFFFFE5DC),
+                                        centerColor = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = serviceState.statusText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFF7F4EB)
+                                    )
+                                }
+                            } else if (!serviceState.isRunning && serviceState.errorMessage.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color(0xCC7D1E16)
+                                ) {
+                                    Text(
+                                        text = serviceState.errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFFFEAE6),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 2. Main Internal Video Audio Control Card
+            // 2. Quick Gallery Test Card (zero-permission Photo Picker)
             item {
-                Card(
+                SaydClayCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                if (overlayState.isRunning) onStopListening() else onStartListening()
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("start_stop_listening_button"),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (overlayState.isRunning)
-                                    MaterialTheme.colorScheme.error
-                                else
-                                    MaterialTheme.colorScheme.primary
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = if (overlayState.isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (overlayState.isRunning)
-                                    stringResource(R.string.home_stop_listening)
-                                else
-                                    stringResource(R.string.home_start_listening),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-
-                        AnimatedVisibility(visible = overlayState.isRunning) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (overlayState.speechDetected) MaterialTheme.colorScheme.secondary
-                                                    else MaterialTheme.colorScheme.primary
-                                                )
-                                        )
-                                        Text(
-                                            text = overlayState.statusText.ifBlank {
-                                                stringResource(R.string.overlay_status_listening)
-                                            },
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    Text(
-                                        text = if (overlayState.speechDetected) "كلام فعلي" else "سكوت",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (overlayState.speechDetected)
-                                            MaterialTheme.colorScheme.secondary
-                                        else
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (galleryScanState is GalleryScanState.Scanning) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                LinearProgressIndicator(
-                                    progress = { rmsAnimated },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(7.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    color = if (overlayState.speechDetected)
-                                        MaterialTheme.colorScheme.secondary
-                                    else
-                                        MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.home_try_gallery),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "صوت: ${overlayState.lastRmsValue} • أعلى: ${overlayState.lastPeakValue} • اتبعت: ${overlayState.chunksSent} • سكوت: ${overlayState.chunksSkippedSilence}" +
-                                        (if (overlayState.captureFormatLabel.isNotBlank()) " • ${overlayState.captureFormatLabel}" else "") +
-                                        (if (overlayState.lastReplySummary.isNotBlank()) " • ${overlayState.lastReplySummary}" else ""),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = if (galleryScanState is GalleryScanState.Scanning) {
+                                        "جاري القراءة والبحث والتحقق من الرابط..."
+                                    } else {
+                                        stringResource(R.string.home_try_gallery_hint)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
 
-                        overlayState.lastError?.let { errorMsg ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = errorMsg,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                    Button(
-                                        onClick = { onOpenBrowserUrl("https://m.youtube.com") },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("error_open_builtin_browser_button"),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary
-                                        )
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.OpenInBrowser,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("افتح متصفح التطبيق (مضمون)")
-                                    }
-                                }
-                            }
+                        if (galleryScanState is GalleryScanState.Error) {
+                            Text(
+                                text = galleryScanState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
-                    }
-                }
-            }
 
-            // 3. Minimal Permissions Checklist (Overlay + Notifications only)
-            if (!permissions.allReady) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                        )
-                    ) {
-                        Column(
+                        OutlinedButton(
+                            onClick = onPickGalleryImage,
+                            enabled = galleryScanState !is GalleryScanState.Scanning,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .height(48.dp)
+                                .testTag("pick_gallery_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary)
                         ) {
                             Text(
-                                text = stringResource(R.string.home_permissions_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            PermissionRow(
-                                icon = Icons.Rounded.Layers,
-                                label = stringResource(R.string.home_perm_overlay),
-                                granted = permissions.hasOverlay,
-                                onGrant = onRequestOverlay,
-                                testTag = "perm_overlay_btn"
-                            )
-                            PermissionRow(
-                                icon = Icons.Rounded.NotificationsActive,
-                                label = stringResource(R.string.home_perm_notif),
-                                granted = permissions.hasNotifications,
-                                onGrant = onRequestNotifications,
-                                testTag = "perm_notif_btn"
+                                text = if (galleryScanState is GalleryScanState.Scanning) "جاري الفحص..." else "اختيار لقطة شاشة",
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
                 }
             }
 
-            // 4. Browser Social Media Video Shortcuts
+            // 3. Burst Capture Quick Selector (1 / 2 / 3 frames spaced 0.5s apart)
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    )
-                ) {
+                SaydClayCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -396,133 +347,138 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.OpenInBrowser,
+                                imageVector = Icons.Rounded.BurstMode,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = stringResource(R.string.home_browser_section),
-                                style = MaterialTheme.typography.titleSmall,
+                                text = stringResource(R.string.home_burst_title),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         Text(
-                            text = stringResource(R.string.home_browser_hint),
+                            text = stringResource(R.string.home_burst_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { onOpenBrowserUrl("https://m.youtube.com") }
-                                .testTag("open_youtube_browser_button"),
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            tonalElevation = 1.dp
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_youtube_logo),
-                                    contentDescription = "يوتيوب",
-                                    modifier = Modifier.size(width = 40.dp, height = 28.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = "افتح يوتيوب",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                            listOf(1 to "١ فريم", 2 to "٢ فريم", 3 to "٣ فريمات").forEach { (count, label) ->
+                                val selected = settings.burstCount == count
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onSelectBurstCount(count) }
+                                        .testTag("burst_option_$count"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = if (selected) null else BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 5. Current Video Session Page
+            // 4. Permissions Readiness Checklist
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${stringResource(R.string.home_current_session_title)} (${overlayState.sessionWords.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (overlayState.sessionWords.isNotEmpty()) {
-                        TextButton(
-                            onClick = onStartNewVideoSession,
-                            modifier = Modifier.testTag("home_new_video_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.overlay_new_video))
-                        }
-                    }
-                }
-            }
-
-            if (overlayState.sessionWords.isEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        )
+                SaydClayCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Text(
+                            text = stringResource(R.string.home_permissions_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        PermissionRow(
+                            icon = Icons.Rounded.Layers,
+                            title = stringResource(R.string.home_perm_overlay),
+                            granted = hasOverlayPermission,
+                            onGrant = onRequestOverlayPermission,
+                            testTag = "grant_overlay_button"
+                        )
+                        PermissionRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = stringResource(R.string.home_perm_notif),
+                            granted = hasNotificationPermission,
+                            onGrant = onRequestNotificationPermission,
+                            testTag = "grant_notification_button"
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.GraphicEq,
+                                imageVector = Icons.Rounded.ScreenshotMonitor,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                modifier = Modifier.size(34.dp)
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = stringResource(R.string.home_empty_session),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                                text = "أندرويد بيطلب موافقة التقاط الشاشة مرة واحدة مع كل تشغيل للخدمة. والتطبيقات المحمية (DRM) بتمنع الالتقاط وتطلع فريم أسود.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
+            }
+
+            // 5. Recent Saved Hunts Preview
+            item {
+                SectionHeaderRow(
+                    title = stringResource(R.string.home_recent_title),
+                    actionLabel = if (recentHunts.isNotEmpty()) stringResource(R.string.home_view_all) else null,
+                    onAction = if (recentHunts.isNotEmpty()) onOpenLibrary else null
+                )
+            }
+
+            if (recentHunts.isEmpty()) {
+                item {
+                    EmptyStatePanel(
+                        icon = Icons.Rounded.BurstMode,
+                        message = stringResource(R.string.home_empty_recent)
+                    )
+                }
             } else {
-                items(overlayState.sessionWords, key = { it.id }) { tag ->
-                    WordCard(
-                        englishWord = tag.word.englishWord,
-                        baladiMeaning = tag.word.baladiMeaning,
-                        fushaMeaning = tag.word.fushaMeaning,
-                        simpleExplanation = tag.word.simpleExplanation,
-                        source = WordSource.AUDIO,
-                        preferredDialect = settings.defaultDialect,
-                        onSpeak = { onSpeakWord(tag.word.englishWord) },
-                        onCopy = { onCopyWord(tag.word) }
+                items(recentHunts.take(3), key = { it.id }) { hunt ->
+                    HuntItemCard(
+                        hunt = hunt,
+                        onOpenDetails = { onOpenHuntDetails(hunt.id) },
+                        onOpenUrl = onOpenUrl,
+                        onCopyUrl = onCopyUrl
                     )
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(10.dp)) }
+            item { Spacer(modifier = Modifier.height(6.dp)) }
         }
     }
 }
@@ -530,7 +486,7 @@ fun HomeScreen(
 @Composable
 private fun PermissionRow(
     icon: ImageVector,
-    label: String,
+    title: String,
     granted: Boolean,
     onGrant: () -> Unit,
     testTag: String
@@ -538,40 +494,52 @@ private fun PermissionRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
-        }
+        Icon(
+            imageVector = if (granted) Icons.Rounded.CheckCircle else icon,
+            contentDescription = null,
+            tint = if (granted) VerifiedGreen else MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
         if (granted) {
-            Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = stringResource(R.string.home_perm_done),
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        } else {
-            TextButton(
-                onClick = onGrant,
-                modifier = Modifier.testTag(testTag)
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = VerifiedGreen.copy(alpha = 0.14f)
             ) {
                 Text(
-                    text = stringResource(R.string.home_perm_grant),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    text = stringResource(R.string.home_perm_done),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = VerifiedGreen,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onGrant)
+                    .testTag(testTag)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_perm_grant),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                }
             }
         }
     }

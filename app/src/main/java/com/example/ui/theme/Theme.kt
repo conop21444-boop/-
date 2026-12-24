@@ -13,60 +13,60 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-private val LightColors = lightColorScheme(
-    primary = NileTealPrimary,
+private val SaydLightColors = lightColorScheme(
+    primary = HunterGreenPrimary,
     onPrimary = Color.White,
-    primaryContainer = NileTealContainer,
-    onPrimaryContainer = OnNileTealContainer,
-    secondary = CairoAmberSecondary,
+    primaryContainer = HunterGreenContainer,
+    onPrimaryContainer = OnHunterGreenContainer,
+    secondary = SkyBlueSecondary,
     onSecondary = Color.White,
-    secondaryContainer = CairoAmberContainer,
-    onSecondaryContainer = OnCairoAmberContainer,
-    tertiary = SandTertiary,
+    secondaryContainer = SkyBlueContainer,
+    onSecondaryContainer = OnSkyBlueContainer,
+    tertiary = TargetOrangeTertiary,
     onTertiary = Color.White,
-    tertiaryContainer = SandTertiaryContainer,
-    onTertiaryContainer = OnSandTertiaryContainer,
-    background = DaylightBackground,
-    onBackground = DaylightOnSurface,
-    surface = DaylightSurface,
-    onSurface = DaylightOnSurface,
-    surfaceVariant = DaylightSurfaceContainer,
-    onSurfaceVariant = DaylightOnSurfaceVariant,
-    surfaceContainerLowest = DaylightSurfaceContainerLowest,
-    surfaceContainerLow = DaylightSurfaceContainerLow,
-    surfaceContainer = DaylightSurfaceContainer,
-    surfaceContainerHigh = DaylightSurfaceContainerHigh,
-    outline = DaylightOutline,
-    outlineVariant = DaylightOutlineVariant,
+    tertiaryContainer = TargetOrangeContainer,
+    onTertiaryContainer = OnTargetOrangeContainer,
+    background = ClayBackground,
+    onBackground = ClayOnSurface,
+    surface = ClaySurface,
+    onSurface = ClayOnSurface,
+    surfaceVariant = ClaySurfaceContainer,
+    onSurfaceVariant = ClayOnSurfaceVariant,
+    surfaceContainerLowest = ClaySurfaceLowest,
+    surfaceContainerLow = ClaySurfaceLow,
+    surfaceContainer = ClaySurfaceContainer,
+    surfaceContainerHigh = ClaySurfaceHigh,
+    outline = ClayOutline,
+    outlineVariant = ClayOutlineVariant,
     error = ErrorRedLight,
     onError = Color.White,
     errorContainer = ErrorContainerLight,
     onErrorContainer = OnErrorContainerLight
 )
 
-private val DarkColors = darkColorScheme(
-    primary = NightPrimary,
-    onPrimary = NightOnPrimary,
-    primaryContainer = NightPrimaryContainer,
-    onPrimaryContainer = NightOnPrimaryContainer,
-    secondary = NightSecondary,
-    onSecondary = NightOnSecondary,
-    secondaryContainer = NightSecondaryContainer,
-    onSecondaryContainer = NightOnSecondaryContainer,
-    tertiary = NightTertiary,
-    onTertiary = NightOnTertiary,
-    tertiaryContainer = NightTertiaryContainer,
-    onTertiaryContainer = NightOnTertiaryContainer,
+private val SaydDarkColors = darkColorScheme(
+    primary = NightHunterGreen,
+    onPrimary = NightOnHunterGreen,
+    primaryContainer = NightHunterGreenContainer,
+    onPrimaryContainer = NightOnHunterGreenContainer,
+    secondary = NightSkyBlue,
+    onSecondary = NightOnSkyBlue,
+    secondaryContainer = NightSkyBlueContainer,
+    onSecondaryContainer = NightOnSkyBlueContainer,
+    tertiary = NightTargetOrange,
+    onTertiary = NightOnTargetOrange,
+    tertiaryContainer = NightTargetOrangeContainer,
+    onTertiaryContainer = NightOnTargetOrangeContainer,
     background = NightBackground,
     onBackground = NightOnSurface,
     surface = NightSurface,
     onSurface = NightOnSurface,
     surfaceVariant = NightSurfaceContainer,
     onSurfaceVariant = NightOnSurfaceVariant,
-    surfaceContainerLowest = NightSurfaceContainerLowest,
-    surfaceContainerLow = NightSurfaceContainerLow,
+    surfaceContainerLowest = NightSurfaceLowest,
+    surfaceContainerLow = NightSurfaceLow,
     surfaceContainer = NightSurfaceContainer,
-    surfaceContainerHigh = NightSurfaceContainerHigh,
+    surfaceContainerHigh = NightSurfaceHigh,
     outline = NightOutline,
     outlineVariant = NightOutlineVariant,
     error = ErrorRedDark,
@@ -75,15 +75,15 @@ private val DarkColors = darkColorScheme(
     onErrorContainer = OnErrorContainerDark
 )
 
-val AppShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
+val SaydShapes = Shapes(
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
     large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable
-fun EtKalemArabiTheme(
+fun SaydTheme(
     themeMode: String = "system",
     content: @Composable () -> Unit
 ) {
@@ -92,13 +92,13 @@ fun EtKalemArabiTheme(
         "light" -> false
         else -> isSystemInDarkTheme()
     }
-    val colorScheme = if (darkTheme) DarkColors else LightColors
+    val colorScheme = if (darkTheme) SaydDarkColors else SaydLightColors
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = AppTypography,
-            shapes = AppShapes,
+            shapes = SaydShapes,
             content = content
         )
     }

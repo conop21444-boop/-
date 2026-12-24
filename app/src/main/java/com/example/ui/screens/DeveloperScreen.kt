@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Favorite
@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.components.CrosshairReticleIcon
+import com.example.ui.theme.CrosshairOrange
 
 private const val DEVELOPER_FACEBOOK_URL = "https://www.facebook.com/share/19piDVfDof/"
 private const val DEVELOPER_TIKTOK_URL = "https://www.tiktok.com/@user4591771145552"
@@ -73,7 +75,7 @@ fun DeveloperScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Page Title Header
+            // 1. Page Title Header with SAYD crosshair badge
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -82,51 +84,52 @@ fun DeveloperScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.nav_developer),
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        border = BorderStroke(1.dp, CrosshairOrange.copy(alpha = 0.35f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
+                            CrosshairReticleIcon(
+                                modifier = Modifier.size(16.dp),
+                                ringColor = CrosshairOrange,
+                                centerColor = CrosshairOrange,
+                                strokeWidth = 2.dp
                             )
                             Text(
-                                text = "يا عم اتكلم عربي",
+                                text = "SAYD • صَيد",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
                     }
                 }
             }
 
-            // 2. Large, Crystal-Clear Portrait Hero Card
+            // 2. Developer Portrait Hero Card
             item {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(
                             width = 2.dp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
                             shape = RoundedCornerShape(28.dp)
                         ),
                     shape = RoundedCornerShape(28.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+                    elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(410.dp)
+                            .height(400.dp)
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.developer_photo),
@@ -135,7 +138,6 @@ fun DeveloperScreen(
                             alignment = Alignment.Center,
                             modifier = Modifier.fillMaxSize()
                         )
-                        // Elegant bottom gradient scrim so white typography stays super crisp
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -144,8 +146,8 @@ fun DeveloperScreen(
                                         colorStops = arrayOf(
                                             0.0f to Color.Transparent,
                                             0.54f to Color.Transparent,
-                                            0.78f to Color(0x99062C2E),
-                                            1.0f to Color(0xEE042022)
+                                            0.78f to Color(0x991E331A),
+                                            1.0f to Color(0xEE172414)
                                         )
                                     )
                                 )
@@ -160,7 +162,7 @@ fun DeveloperScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.secondary
+                                color = CrosshairOrange
                             ) {
                                 Text(
                                     text = "مطور التطبيق",
@@ -182,7 +184,7 @@ fun DeveloperScreen(
                             Text(
                                 text = "١٦ سنة  •  الصف ٢ بكالوريا",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color(0xFFE7F9FA)
+                                color = Color(0xFFF3EFE5)
                             )
                         }
                     }
@@ -200,7 +202,7 @@ fun DeveloperScreen(
                             icon = Icons.Rounded.Cake,
                             label = "العمر",
                             value = "١٦ سنة",
-                            accentColor = MaterialTheme.colorScheme.secondary,
+                            accentColor = CrosshairOrange,
                             modifier = Modifier.weight(1f)
                         )
                         InfoPillCard(
@@ -216,59 +218,13 @@ fun DeveloperScreen(
                         icon = Icons.Rounded.School,
                         label = "المدرسة",
                         value = "طالب في مدرسة د. إيهاب إسماعيل",
-                        accentColor = MaterialTheme.colorScheme.primary,
+                        accentColor = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
 
-            // 4. Proud Arabic Quote Banner
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(5.dp)
-                                .height(86.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.secondary)
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "«فخورٌ بلغتي العربية»",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "فخورٌ بلغتي العربية، لغتي الأم وهويتي الأولى؛ لغتنا تستحق أن تكون لغة التقنية والمستقبل، لا مجرّد ترجمةٍ في الهامش.",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    lineHeight = 28.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 5. Story Card: Why I built this app
+            // 4. Story Card — Grounded & Honest Origin Plot for SAYD
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -276,6 +232,7 @@ fun DeveloperScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
                     ),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                 ) {
                     Column(
@@ -303,20 +260,20 @@ fun DeveloperScreen(
                                 )
                             }
                             Text(
-                                text = "ليه عملت التطبيق دا؟",
+                                text = "ليه عملت SAYD؟",
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
                         Text(
-                            text = "كل مرة كنت بشاهد فيها حلقات «شارك تانك» أو أتابع محتوى ريادة الأعمال، كنت ألاحظ حاجة بتضايقني فعلاً: حشر كلمات إنجليزية ومصطلحات بيزنس معقّدة في وسط كل جملة عربية تقريباً، فينقطع تركيزي وأنا بحاول أفهم المقصود بدل ما أستفيد من الفكرة نفسها.",
+                            text = "الفكرة بدأت من موقف بسيط بيتكرر كل يوم: تتفرج على ريل أو فيديو سريع، ويعدّي اسم موقع أو أداة أو منتج في ثانية واحدة. عشان توصله بتضطر توقف الفيديو، تاخد سكرين شوت، تخرج على جوجل وتكتب الاسم… وساعات تنسى أصلاً كنت بتشوف إيه.",
                             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         Text(
-                            text = "وقتها قلت لنفسي: ليه المتابع العربي يحس إنه غريب جوه محتوى موجّه له أصلاً؟ ومن هنا بدأت فكرة التطبيق؛ عشان يترجم لك المعنى بالعربي الواضح البسيط، وتفهم أي مصطلح في لحظتها، وتثبّت إن لغتنا العربية قادرة توصل أي فكرة بيزنس أو تقنية بكل سلاسة ووضوح — من غير ما يفوتك لا المعنى ولا متعة المتابعة.",
+                            text = "SAYD معمول لحل الخطوة دي بس: زرار صغير على حافة الشاشة، تضغطه من غير ما توقف الفيديو ولا تخرج منه. ياخد فريم أو اتنين في الذاكرة، يقرأ الاسم ويدوّر عليه ويفحص الرابط في الخلفية، ويحفظ النتيجة جوه المكتبة قبل ما يبعت لك إشعار خفيف.",
                             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -324,14 +281,15 @@ fun DeveloperScreen(
                 }
             }
 
-            // 6. Social Links Card
+            // 5. Social Links Card
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    )
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(
                         modifier = Modifier
@@ -347,7 +305,7 @@ fun DeveloperScreen(
 
                         SocialContactRow(
                             title = "فيسبوك",
-                            subtitle = "تابعني أو ابعتلي رسالة",
+                            subtitle = "تابعني أو ابعتلي رأيك بصراحة",
                             iconRes = R.drawable.ic_facebook_logo,
                             onClick = { onOpenUrl(DEVELOPER_FACEBOOK_URL) },
                             testTag = "developer_facebook_button"
@@ -364,7 +322,7 @@ fun DeveloperScreen(
                 }
             }
 
-            // 7. Proud Arabic Signature Footer
+            // 7. Clean Signature Footer
             item {
                 Row(
                     modifier = Modifier
@@ -376,12 +334,12 @@ fun DeveloperScreen(
                     Icon(
                         imageVector = Icons.Rounded.Favorite,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
+                        tint = CrosshairOrange,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "صُنع بفخر باللغة العربية • علي حسن",
+                        text = "SAYD • علي حسن",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -406,6 +364,7 @@ private fun InfoPillCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
         ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
@@ -462,6 +421,7 @@ private fun SocialContactRow(
             .testTag(testTag),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         tonalElevation = 1.dp
     ) {
         Row(

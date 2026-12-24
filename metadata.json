@@ -1,6 +1,6 @@
 {
-  "name": "يا عم اتكلم عربي",
-  "description": "مترجم عائم فوري للكلمات الإنجليزية والفرانكو في الفيديوهات والنصوص إلى العامية المصرية والفصحى.",
+  "name": "SAYD",
+  "description": "صيد الروابط من الفيديوهات والريلز في الخلفية بزر عائم بدون ما توقف المشاهدة أو تخرج من الفيديو.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

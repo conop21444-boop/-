@@ -2,462 +2,499 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.GpsFixed
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
-import com.example.data.DisplayDialect
-import com.example.media.TtsSpeaker
-import com.example.service.CaptureOverlayService
-import com.example.ui.MainViewModel
-import com.example.ui.components.PermissionsHelper
+import com.example.service.HuntForegroundService
+import com.example.service.SaydNotificationManager
+import com.example.ui.GalleryScanState
+import com.example.ui.SaydViewModel
 import com.example.ui.screens.DeveloperScreen
-import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.HuntDetailScreen
+import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.VideoBrowserScreen
-import com.example.ui.theme.EtKalemArabiTheme
+import com.example.ui.theme.SaydTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
-private const val ROUTE_HOME = "home"
-private const val ROUTE_BROWSER = "browser"
-private const val ROUTE_HISTORY = "history"
-private const val ROUTE_SETTINGS = "settings"
-private const val ROUTE_DEVELOPER = "developer"
+private enum class SaydTab(
+    val route: String,
+    val labelRes: Int,
+    val activeIcon: ImageVector,
+    val inactiveIcon: ImageVector
+) {
+    HUNT("hunt", R.string.nav_hunt, Icons.Rounded.GpsFixed, Icons.Outlined.GpsFixed),
+    LIBRARY("library", R.string.nav_library, Icons.Rounded.Bookmarks, Icons.Outlined.Bookmarks),
+    SETTINGS("settings", R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings),
+    DEVELOPER("developer", R.string.nav_developer, Icons.Rounded.Person, Icons.Outlined.Person)
+}
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: MainViewModel by viewModels()
+
+    private val pendingOpenHuntId = MutableStateFlow<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check with launch intent before UI or Firebase operations
-        configureAppCheck(this, intent)
-
         enableEdgeToEdge()
+        configureAppCheck(this, intent)
+        SaydNotificationManager.ensureChannels(this)
+        handleIncomingIntent(intent)
 
         setContent {
+            val viewModel: SaydViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
-            EtKalemArabiTheme(themeMode = settings.themeMode) {
-                EtKalemArabiApp(viewModel = viewModel)
+            val pendingId by pendingOpenHuntId.collectAsStateWithLifecycle()
+
+            SaydTheme(themeMode = settings.themeMode) {
+                SaydAppRoot(
+                    viewModel = viewModel,
+                    pendingOpenHuntId = pendingId,
+                    onConsumePendingHuntId = { pendingOpenHuntId.value = null },
+                    onOpenUrl = ::openExternalUrl,
+                    onCopyUrl = ::copyUrlToClipboard
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val huntId = intent?.getLongExtra(SaydNotificationManager.EXTRA_HUNT_ID, -1L) ?: -1L
+        if (huntId > 0L) {
+            pendingOpenHuntId.value = huntId
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        val uri = Uri.parse(url)
+        if (uri.scheme != "https" && uri.scheme != "http") return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "لا يوجد متصفح لفتح الرابط", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "تعذّر فتح الرابط", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun copyUrlToClipboard(url: String) {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("SAYD Link", url))
     }
 }
 
 @Composable
-private fun EtKalemArabiApp(viewModel: MainViewModel) {
+private fun SaydAppRoot(
+    viewModel: SaydViewModel,
+    pendingOpenHuntId: Long?,
+    onConsumePendingHuntId: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onCopyUrl: (String) -> Unit
+) {
     val context = LocalContext.current
-    val navController = rememberNavController()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val overlayState by viewModel.overlayState.collectAsStateWithLifecycle()
-    val filteredWords by viewModel.filteredWords.collectAsStateWithLifecycle()
+    val allHunts by viewModel.allHunts.collectAsStateWithLifecycle()
+    val filteredHunts by viewModel.filteredHunts.collectAsStateWithLifecycle()
+    val serviceState by viewModel.serviceState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val showOnboarding by viewModel.showOnboarding.collectAsStateWithLifecycle()
+    val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val galleryScanState by viewModel.galleryScanState.collectAsStateWithLifecycle()
+    val isReSearching by viewModel.isReSearching.collectAsStateWithLifecycle()
 
-    var permissionSnapshot by remember { mutableStateOf(PermissionsHelper.snapshot(context)) }
-    var browserInitialUrl by remember { mutableStateOf("https://m.youtube.com") }
-    val ttsSpeaker = remember(context) { TtsSpeaker(context) }
+    var currentTab by rememberSaveable { mutableStateOf(SaydTab.HUNT) }
+    var activeDetailHuntId by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    DisposableEffect(Unit) {
-        onDispose { ttsSpeaker.shutdown() }
+    var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(checkNotificationPermission(context))
     }
 
-    // Refresh permission badges whenever user returns from Settings
+    // Refresh permissions whenever returning from Android system Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                permissionSnapshot = PermissionsHelper.snapshot(context)
+                hasOverlayPermission = Settings.canDrawOverlays(context)
+                hasNotificationPermission = checkNotificationPermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var pendingStartAfterNotif by remember { mutableStateOf(false) }
+    var pendingStartAfterNotification by remember { mutableStateOf(false) }
 
-    val overlayLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        permissionSnapshot = PermissionsHelper.snapshot(context)
-    }
-
-    val projectionLauncher = rememberLauncherForActivityResult(
+    val mediaProjectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
-            val startIntent = CaptureOverlayService.createStartIntent(
-                context = context,
-                projectionCode = result.resultCode,
-                projectionData = data
-            )
-            ContextCompat.startForegroundService(context, startIntent)
+            try {
+                val serviceIntent = HuntForegroundService.createStartIntent(context, result.resultCode, data)
+                ContextCompat.startForegroundService(context, serviceIntent)
+                scope.launch {
+                    snackbarHostState.showSnackbar("الزرار العائم جاهز على حافة الشاشة")
+                }
+            } catch (e: Exception) {
+                val msg = "تعذّر تشغيل الخدمة: ${e.localizedMessage ?: "خطأ غير متوقع"}"
+                com.example.service.ServiceStateBus.setRunning(false, errorMessage = msg)
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
         } else {
-            Toast.makeText(context, "تم إلغاء التقاط صوت الفيديو.", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                snackbarHostState.showSnackbar("لم تتم الموافقة على التقاط الشاشة")
+            }
         }
-    }
-
-    fun launchProjectionPrompt() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            Toast.makeText(
-                context,
-                "التقاط صوت الفيديو الداخلي يحتاج أندرويد 10 أو أحدث.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projectionLauncher.launch(mpm.createScreenCaptureIntent())
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) {
-        permissionSnapshot = PermissionsHelper.snapshot(context)
-        if (pendingStartAfterNotif) {
-            pendingStartAfterNotif = false
-            launchProjectionPrompt()
-        }
-    }
-
-    fun requestOverlay() {
-        overlayLauncher.launch(PermissionsHelper.createOverlaySettingsIntent(context))
-    }
-
-    fun requestNotifications() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
-    fun startListeningFlow() {
-        permissionSnapshot = PermissionsHelper.snapshot(context)
-        if (!permissionSnapshot.hasOverlay) {
-            Toast.makeText(context, "فعّل صلاحية الظهور فوق التطبيقات الأول.", Toast.LENGTH_SHORT).show()
-            requestOverlay()
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissionSnapshot.hasNotifications) {
-            pendingStartAfterNotif = true
-            requestNotifications()
-            return
-        }
-        launchProjectionPrompt()
-    }
-
-    fun stopListeningFlow() {
-        context.startService(CaptureOverlayService.createStopIntent(context))
-    }
-
-    fun openInAppBrowser(url: String) {
-        browserInitialUrl = url
-        navController.navigate(ROUTE_BROWSER) {
-            launchSingleTop = true
-        }
-    }
-
-    fun openExternalBrowserForced(url: String) {
-        val uri = Uri.parse(url)
-        val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-        }
-        val preferredBrowsers = listOf(
-            "com.android.chrome",
-            "com.sec.android.app.sbrowser",
-            "org.mozilla.firefox",
-            "com.brave.browser",
-            "com.microsoft.emmx",
-            "com.opera.browser"
-        )
-        val blockedApps = setOf(
-            "com.google.android.youtube",
-            "com.zhiliaoapp.musically",
-            "com.ss.android.ugc.trill",
-            "com.instagram.android",
-            "com.facebook.katana"
-        )
-        val resolved = context.packageManager.queryIntentActivities(probeIntent, 0)
-            .mapNotNull { it.activityInfo?.packageName }
-            .filterNot { it in blockedApps || it == context.packageName }
-
-        val targetPackage = preferredBrowsers.firstOrNull { it in resolved }
-            ?: resolved.firstOrNull()
-
-        val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (targetPackage != null) {
-                setPackage(targetPackage)
-            }
-        }
-        try {
-            context.startActivity(browserIntent)
-        } catch (_: Exception) {
-            Toast.makeText(context, "تعذر فتح المتصفح الخارجي.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun openExternalLink(url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(context, "تعذر فتح الرابط.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun copyTextToClipboard(text: String) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("word", text))
-        Toast.makeText(context, context.getString(R.string.history_copied), Toast.LENGTH_SHORT).show()
-    }
-
-    if (showOnboarding) {
-        OnboardingScreen(
-            permissions = permissionSnapshot,
-            onRequestOverlay = ::requestOverlay,
-            onRequestNotifications = ::requestNotifications,
-            onFinish = { viewModel.completeOnboarding() }
-        )
-        return
-    }
-
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_HOME
-
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (currentRoute != ROUTE_BROWSER) {
-                NavigationBar(
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                ) {
-                    NavigationBarItem(
-                        selected = currentRoute == ROUTE_HOME,
-                        onClick = {
-                            navController.navigate(ROUTE_HOME) {
-                                popUpTo(ROUTE_HOME) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentRoute == ROUTE_HOME) Icons.Rounded.Home else Icons.Outlined.Home,
-                                contentDescription = stringResource(R.string.nav_home)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_home)) },
-                        modifier = Modifier.testTag("nav_home")
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == ROUTE_HISTORY,
-                        onClick = {
-                            navController.navigate(ROUTE_HISTORY) {
-                                popUpTo(ROUTE_HOME) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentRoute == ROUTE_HISTORY) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = stringResource(R.string.nav_history)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_history)) },
-                        modifier = Modifier.testTag("nav_history")
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == ROUTE_SETTINGS,
-                        onClick = {
-                            navController.navigate(ROUTE_SETTINGS) {
-                                popUpTo(ROUTE_HOME) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentRoute == ROUTE_SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
-                                contentDescription = stringResource(R.string.nav_settings)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_settings)) },
-                        modifier = Modifier.testTag("nav_settings")
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == ROUTE_DEVELOPER,
-                        onClick = {
-                            navController.navigate(ROUTE_DEVELOPER) {
-                                popUpTo(ROUTE_HOME) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentRoute == ROUTE_DEVELOPER) Icons.Rounded.Person else Icons.Outlined.PersonOutline,
-                                contentDescription = stringResource(R.string.nav_developer)
-                            )
-                        },
-                        label = { Text(stringResource(R.string.nav_developer), maxLines = 1) },
-                        modifier = Modifier.testTag("nav_developer")
-                    )
+    ) { granted ->
+        hasNotificationPermission = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        if (pendingStartAfterNotification) {
+            pendingStartAfterNotification = false
+            if (hasNotificationPermission) {
+                val projectionManager = context.getSystemService(MediaProjectionManager::class.java)
+                if (projectionManager != null) {
+                    mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                }
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar("فعّل الإشعارات عشان توصلك نتائج الروابط في الخلفية")
                 }
             }
         }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .windowInsetsPadding(WindowInsets.statusBars)
-        ) {
-            NavHost(
-                navController = navController,
-                startDestination = ROUTE_HOME
-            ) {
-                composable(ROUTE_HOME) {
-                    HomeScreen(
-                        settings = settings,
-                        overlayState = overlayState,
-                        permissions = permissionSnapshot,
-                        onStartListening = ::startListeningFlow,
-                        onStopListening = ::stopListeningFlow,
-                        onOpenBrowserUrl = ::openInAppBrowser,
-                        onRequestOverlay = ::requestOverlay,
-                        onRequestNotifications = ::requestNotifications,
-                        onToggleDialect = { viewModel.toggleDialectQuick() },
-                        onStartNewVideoSession = { viewModel.startNewVideoSession() },
-                        onSpeakWord = { ttsSpeaker.speakEnglish(it) },
-                        onCopyWord = { word ->
-                            val meaning = if (settings.defaultDialect == DisplayDialect.BALADI) {
-                                word.baladiMeaning
-                            } else {
-                                word.fushaMeaning
-                            }
-                            val copyBody = if (word.simpleExplanation.isNotBlank()) {
-                                "${word.englishWord} — $meaning\nالمقصد: ${word.simpleExplanation}"
-                            } else {
-                                "${word.englishWord} — $meaning"
-                            }
-                            copyTextToClipboard(copyBody)
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.huntFromGalleryUri(uri)
+        }
+    }
+
+    // Navigate directly to Hunt Detail when opened from notification
+    LaunchedEffect(pendingOpenHuntId) {
+        if (pendingOpenHuntId != null && pendingOpenHuntId > 0L) {
+            activeDetailHuntId = pendingOpenHuntId
+            onConsumePendingHuntId()
+        }
+    }
+
+    // Navigate to newly scanned gallery item once complete
+    LaunchedEffect(galleryScanState) {
+        val state = galleryScanState
+        if (state is GalleryScanState.Completed) {
+            activeDetailHuntId = state.huntId
+            viewModel.consumeGalleryScanState()
+        }
+    }
+
+    // Back handler for secondary tabs when not inside detail screen
+    BackHandler(enabled = activeDetailHuntId == null && currentTab != SaydTab.HUNT) {
+        currentTab = SaydTab.HUNT
+    }
+
+    val copyWithFeedback: (String) -> Unit = { url ->
+        onCopyUrl(url)
+        scope.launch {
+            snackbarHostState.showSnackbar(context.getString(R.string.library_copied))
+        }
+    }
+
+    val startHuntingFlow: () -> Unit = {
+        when {
+            !Settings.canDrawOverlays(context) -> {
+                openOverlaySettings(context)
+                scope.launch {
+                    snackbarHostState.showSnackbar("فعّل صلاحية الظهور فوق التطبيقات الأول وبعدها اضغط تشغيل")
+                }
+            }
+            !checkNotificationPermission(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                pendingStartAfterNotification = true
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            else -> {
+                val projectionManager = context.getSystemService(MediaProjectionManager::class.java)
+                if (projectionManager != null) {
+                    mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                }
+            }
+        }
+    }
+
+    val stopHuntingFlow: () -> Unit = {
+        val stopIntent = Intent(context, HuntForegroundService::class.java).apply {
+            action = HuntForegroundService.ACTION_STOP
+        }
+        runCatching { context.startService(stopIntent) }
+            .onFailure {
+                com.example.service.ServiceStateBus.setRunning(false, statusText = "", errorMessage = "")
+            }
+    }
+
+    val activeDetailHunt by remember(activeDetailHuntId) {
+        viewModel.observeHunt(activeDetailHuntId ?: -1L)
+    }.collectAsStateWithLifecycle(initialValue = null)
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 840.dp
+        val showChrome = activeDetailHuntId == null
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (showChrome && !useNavRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 4.dp
+                    ) {
+                        SaydTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.activeIcon else tab.inactiveIcon,
+                                        contentDescription = stringResource(tab.labelRes)
+                                    )
+                                },
+                                label = { Text(text = stringResource(tab.labelRes)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag("nav_tab_${tab.route}")
+                            )
                         }
-                    )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (showChrome && useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                    ) {
+                        SaydTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.activeIcon else tab.inactiveIcon,
+                                        contentDescription = stringResource(tab.labelRes)
+                                    )
+                                },
+                                label = { Text(text = stringResource(tab.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag("nav_rail_${tab.route}")
+                            )
+                        }
+                    }
                 }
 
-                composable(ROUTE_BROWSER) {
-                    VideoBrowserScreen(
-                        initialUrl = browserInitialUrl,
-                        overlayState = overlayState,
-                        onStartListening = ::startListeningFlow,
-                        onStopListening = ::stopListeningFlow,
-                        onVideoSwitched = { viewModel.startNewVideoSession() },
-                        onOpenExternalBrowser = ::openExternalBrowserForced,
-                        onClose = { navController.popBackStack() }
-                    )
-                }
-
-                composable(ROUTE_HISTORY) {
-                    HistoryScreen(
-                        words = filteredWords,
-                        searchQuery = searchQuery,
-                        preferredDialect = settings.defaultDialect,
-                        onSearchChange = { viewModel.setSearchQuery(it) },
-                        onToggleDialect = { viewModel.toggleDialectQuick() },
-                        onSpeakWord = { ttsSpeaker.speakEnglish(it) },
-                        onCopyWord = { word ->
-                            val meaning = word.meaningFor(settings.defaultDialect)
-                            val copyBody = if (word.simpleExplanation.isNotBlank()) {
-                                "${word.englishWord} — $meaning\nالمقصد: ${word.simpleExplanation}"
-                            } else {
-                                "${word.englishWord} — $meaning"
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    if (activeDetailHuntId != null) {
+                        HuntDetailScreen(
+                            hunt = activeDetailHunt,
+                            isReSearching = isReSearching,
+                            onBack = { activeDetailHuntId = null },
+                            onOpenUrl = onOpenUrl,
+                            onCopyUrl = copyWithFeedback,
+                            onChooseCandidate = { candidate ->
+                                activeDetailHuntId?.let { id ->
+                                    viewModel.chooseCandidate(id, candidate)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("تم اعتماد الرابط وتحديث المكتبة")
+                                    }
+                                }
+                            },
+                            onReSearch = {
+                                activeDetailHunt?.let { viewModel.reSearchHunt(it) }
+                            },
+                            onDelete = {
+                                activeDetailHuntId?.let { id ->
+                                    viewModel.deleteHunt(id)
+                                    activeDetailHuntId = null
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("تم حذف الصيدة")
+                                    }
+                                }
                             }
-                            copyTextToClipboard(copyBody)
-                        },
-                        onDeleteWord = { viewModel.deleteWord(it) },
-                        onClearAll = { viewModel.clearAllWords() }
-                    )
-                }
+                        )
+                    } else {
+                        when (currentTab) {
+                            SaydTab.HUNT -> HomeScreen(
+                                settings = settings,
+                                serviceState = serviceState,
+                                recentHunts = allHunts,
+                                galleryScanState = galleryScanState,
+                                hasOverlayPermission = hasOverlayPermission,
+                                hasNotificationPermission = hasNotificationPermission,
+                                onRequestOverlayPermission = { openOverlaySettings(context) },
+                                onRequestNotificationPermission = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                onStartHunting = startHuntingFlow,
+                                onStopHunting = stopHuntingFlow,
+                                onPickGalleryImage = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onSelectBurstCount = viewModel::setBurstCount,
+                                onOpenLibrary = { currentTab = SaydTab.LIBRARY },
+                                onOpenHuntDetails = { id -> activeDetailHuntId = id },
+                                onOpenUrl = onOpenUrl,
+                                onCopyUrl = copyWithFeedback
+                            )
 
-                composable(ROUTE_SETTINGS) {
-                    SettingsScreen(
-                        settings = settings,
-                        permissions = permissionSnapshot,
-                        onSetDialect = { viewModel.setDefaultDialect(it) },
-                        onSetVadSensitivity = { viewModel.setVadSensitivity(it) },
-                        onSetThemeMode = { viewModel.setThemeMode(it) },
-                        onRequestOverlay = ::requestOverlay,
-                        onRequestNotifications = ::requestNotifications,
-                        onOpenOnboarding = { viewModel.openOnboarding() }
-                    )
-                }
+                            SaydTab.LIBRARY -> LibraryScreen(
+                                hunts = filteredHunts,
+                                searchQuery = searchQuery,
+                                selectedFilter = selectedFilter,
+                                onSearchQueryChange = viewModel::setSearchQuery,
+                                onSelectFilter = viewModel::setLibraryFilter,
+                                onOpenHuntDetails = { id -> activeDetailHuntId = id },
+                                onOpenUrl = onOpenUrl,
+                                onCopyUrl = copyWithFeedback
+                            )
 
-                composable(ROUTE_DEVELOPER) {
-                    DeveloperScreen(
-                        onOpenUrl = ::openExternalLink
-                    )
+                            SaydTab.SETTINGS -> SettingsScreen(
+                                settings = settings,
+                                onSetBurstCount = viewModel::setBurstCount,
+                                onSetSaveThumbnails = viewModel::setSaveThumbnails,
+                                onSetButtonSizeDp = viewModel::setButtonSizeDp,
+                                onSetButtonOpacity = viewModel::setButtonOpacity,
+                                onSetHeadsUpForHigh = viewModel::setHeadsUpForHigh,
+                                onSetThemeMode = viewModel::setThemeMode,
+                                onClearLibrary = {
+                                    viewModel.clearLibrary()
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("تم مسح المكتبة بالكامل")
+                                    }
+                                }
+                            )
+
+                            SaydTab.DEVELOPER -> DeveloperScreen(onOpenUrl = onOpenUrl)
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private fun checkNotificationPermission(context: android.content.Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+}
+
+private fun openOverlaySettings(context: android.content.Context) {
+    val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:${context.packageName}")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
 }

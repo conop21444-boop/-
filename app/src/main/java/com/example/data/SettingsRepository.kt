@@ -5,63 +5,67 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "etkalem_settings")
+private val Context.saydDataStore: DataStore<Preferences> by preferencesDataStore(name = "sayd_settings")
 
-data class AppSettings(
-    val defaultDialect: DisplayDialect = DisplayDialect.BALADI,
-    val vadSensitivity: Int = 5, // 1 (strictest) .. 5 (ultra sensitive)
-    val themeMode: String = "system", // system | light | dark
-    val hasCompletedOnboarding: Boolean = false
-) {
-    /**
-     * Converts sensitivity level (1..5) to 16-bit PCM RMS threshold.
-     * Level 5 catches very soft, whispered, or muffled speech inside videos.
-     */
-    fun vadRmsThreshold(): Double = when (vadSensitivity.coerceIn(1, 5)) {
-        1 -> 180.0
-        2 -> 110.0
-        3 -> 60.0
-        4 -> 28.0
-        else -> 12.0
-    }
-}
+data class SaydSettings(
+    val burstCount: Int = 2,
+    val saveThumbnails: Boolean = true,
+    val buttonSizeDp: Int = 50,
+    val buttonOpacity: Float = 0.78f,
+    val headsUpForHigh: Boolean = true,
+    val themeMode: String = "system"
+)
 
 class SettingsRepository(private val context: Context) {
+
     private object Keys {
-        val DEFAULT_DIALECT = stringPreferencesKey("default_dialect")
-        val VAD_SENSITIVITY = intPreferencesKey("vad_sensitivity")
+        val BURST_COUNT = intPreferencesKey("burst_count")
+        val SAVE_THUMBNAILS = booleanPreferencesKey("save_thumbnails")
+        val BUTTON_SIZE_DP = intPreferencesKey("button_size_dp")
+        val BUTTON_OPACITY = floatPreferencesKey("button_opacity")
+        val HEADS_UP_FOR_HIGH = booleanPreferencesKey("heads_up_for_high")
         val THEME_MODE = stringPreferencesKey("theme_mode")
-        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
     }
 
-    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
-        AppSettings(
-            defaultDialect = DisplayDialect.fromKey(prefs[Keys.DEFAULT_DIALECT] ?: "baladi"),
-            vadSensitivity = (prefs[Keys.VAD_SENSITIVITY] ?: 5).coerceIn(1, 5),
-            themeMode = prefs[Keys.THEME_MODE] ?: "system",
-            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false
+    val settings: Flow<SaydSettings> = context.saydDataStore.data.map { prefs ->
+        SaydSettings(
+            burstCount = (prefs[Keys.BURST_COUNT] ?: 2).coerceIn(1, 3),
+            saveThumbnails = prefs[Keys.SAVE_THUMBNAILS] ?: true,
+            buttonSizeDp = (prefs[Keys.BUTTON_SIZE_DP] ?: 50).coerceIn(48, 60),
+            buttonOpacity = (prefs[Keys.BUTTON_OPACITY] ?: 0.78f).coerceIn(0.45f, 0.95f),
+            headsUpForHigh = prefs[Keys.HEADS_UP_FOR_HIGH] ?: true,
+            themeMode = prefs[Keys.THEME_MODE] ?: "system"
         )
     }
 
-    suspend fun setDefaultDialect(dialect: DisplayDialect) {
-        context.dataStore.edit { it[Keys.DEFAULT_DIALECT] = dialect.storageKey }
+    suspend fun setBurstCount(count: Int) {
+        context.saydDataStore.edit { it[Keys.BURST_COUNT] = count.coerceIn(1, 3) }
     }
 
-    suspend fun setVadSensitivity(level: Int) {
-        context.dataStore.edit { it[Keys.VAD_SENSITIVITY] = level.coerceIn(1, 5) }
+    suspend fun setSaveThumbnails(enabled: Boolean) {
+        context.saydDataStore.edit { it[Keys.SAVE_THUMBNAILS] = enabled }
+    }
+
+    suspend fun setButtonSizeDp(sizeDp: Int) {
+        context.saydDataStore.edit { it[Keys.BUTTON_SIZE_DP] = sizeDp.coerceIn(48, 60) }
+    }
+
+    suspend fun setButtonOpacity(opacity: Float) {
+        context.saydDataStore.edit { it[Keys.BUTTON_OPACITY] = opacity.coerceIn(0.45f, 0.95f) }
+    }
+
+    suspend fun setHeadsUpForHigh(enabled: Boolean) {
+        context.saydDataStore.edit { it[Keys.HEADS_UP_FOR_HIGH] = enabled }
     }
 
     suspend fun setThemeMode(mode: String) {
-        context.dataStore.edit { it[Keys.THEME_MODE] = mode }
-    }
-
-    suspend fun setOnboardingCompleted(completed: Boolean) {
-        context.dataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = completed }
+        context.saydDataStore.edit { it[Keys.THEME_MODE] = mode }
     }
 }
