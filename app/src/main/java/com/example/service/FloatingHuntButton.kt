@@ -26,15 +26,17 @@ import kotlin.math.min
  * Tiny, translucent floating crosshair button anchored cleanly to the screen edge.
  * - Tap: instant capture (OR stop & analyze if currently watching the whole video!)
  * - Drag: reposition along left/right screen edges
- * - Long-press: compact menu with 4 REAL actions:
- *     1. تحديد جزء (Region crop overlay)
- *     2. شوف الفيديو / أوقف وحلّل (Whole-video frame sampling & multi-link extraction)
- *     3. فتح SAYD (Open app)
- *     4. إيقاف (Stop service)
+ * - Long-press: compact menu with 5 REAL actions:
+ *     1. تشغيل / إيقاف التحكم بالعين (Instant eye-control toggle)
+ *     2. تحديد جزء (Region crop overlay)
+ *     3. شوف الفيديو / أوقف وحلّل (Whole-video frame sampling & multi-link extraction)
+ *     4. فتح SAYD (Open app)
+ *     5. إيقاف (Stop service)
  */
 class FloatingHuntButton(
     private val context: Context,
     private val onTapCapture: () -> Unit,
+    private val onToggleEyeControl: () -> Unit,
     private val onSelectRegion: () -> Unit,
     private val onToggleVideoWatch: () -> Unit,
     private val onOpenApp: () -> Unit,
@@ -44,6 +46,7 @@ class FloatingHuntButton(
     private var rootView: LinearLayout? = null
     private var reticleView: ReticleButtonView? = null
     private var miniMenu: LinearLayout? = null
+    private var eyeMenuItem: TextView? = null
     private var watchMenuItem: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
@@ -51,6 +54,7 @@ class FloatingHuntButton(
     private var buttonOpacity = 0.78f
     private var isMenuOpen = false
     private var isWatchingVideo = false
+    private var isEyeControlRunning = false
 
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int): Int = (value * density).toInt()
@@ -191,6 +195,34 @@ class FloatingHuntButton(
         button.alpha = if (state == HuntButtonVisualState.IDLE) buttonOpacity else 0.96f
     }
 
+    fun setEyeControlRunning(running: Boolean) {
+        isEyeControlRunning = running
+        applyEyeMenuStyle()
+        reticleView?.setEyeActive(running)
+    }
+
+    private fun applyEyeMenuStyle() {
+        val item = eyeMenuItem ?: return
+        if (isEyeControlRunning) {
+            item.text = "إيقاف التحكم بالعين"
+            item.setTextColor(Color.parseColor("#FFFFE2D8"))
+            item.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#55D8603D"))
+                setStroke(dp(1), Color.parseColor("#FFD8603D"))
+            }
+        } else {
+            item.text = "تشغيل التحكم بالعين"
+            item.setTextColor(Color.parseColor("#FFD9EBD2"))
+            item.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#4D2F7D3E"))
+            }
+        }
+    }
+
     fun setVisibleForCapture(visible: Boolean) {
         rootView?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
@@ -203,6 +235,7 @@ class FloatingHuntButton(
         rootView = null
         reticleView = null
         miniMenu = null
+        eyeMenuItem = null
         watchMenuItem = null
         layoutParams = null
         isMenuOpen = false
@@ -225,6 +258,15 @@ class FloatingHuntButton(
             lp.marginEnd = dp(6)
             layoutParams = lp
         }
+
+        val eyeAction = createMenuAction("تشغيل التحكم بالعين", Color.parseColor("#FFD9EBD2"), "#4D2F7D3E") {
+            hideMiniMenu()
+            onToggleEyeControl()
+        }
+        eyeMenuItem = eyeAction
+        applyEyeMenuStyle()
+        panel.addView(eyeAction)
+        panel.addView(menuSpacer())
 
         panel.addView(createMenuAction("تحديد جزء من الشاشة", Color.parseColor("#FFFFE2D8"), "#40D8603D") {
             hideMiniMenu()
@@ -268,9 +310,9 @@ class FloatingHuntButton(
             setTextColor(textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             paint.isFakeBoldText = true
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            minimumHeight = dp(38)
-            minimumWidth = dp(138)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            minimumHeight = dp(44)
+            minimumWidth = dp(156)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -305,6 +347,9 @@ class FloatingHuntButton(
                 container.addView(button)
             }
             menu.visibility = View.VISIBLE
+            // Keep expanded 5-item menu safely within vertical screen bounds
+            val maxMenuY = (screenHeight() - dp(290)).coerceAtLeast(dp(40))
+            lp.y = lp.y.coerceIn(dp(40), maxMenuY)
         } else {
             menu.visibility = View.GONE
         }
@@ -337,6 +382,7 @@ class FloatingHuntButton(
     private class ReticleButtonView(context: Context) : View(context) {
         private var currentState: HuntButtonVisualState = HuntButtonVisualState.IDLE
         private var badgeText: String = ""
+        private var eyeActive: Boolean = false
         private var spinAngle: Float = 0f
         private var animator: ValueAnimator? = null
 
@@ -366,6 +412,12 @@ class FloatingHuntButton(
             } else {
                 stopAnimation()
             }
+            invalidate()
+        }
+
+        fun setEyeActive(active: Boolean) {
+            if (eyeActive == active) return
+            eyeActive = active
             invalidate()
         }
 
@@ -488,6 +540,17 @@ class FloatingHuntButton(
                     canvas.drawLine(cx - d, cy - d, cx + d, cy + d, fgPaint)
                     canvas.drawLine(cx + d, cy - d, cx - d, cy + d, fgPaint)
                 }
+            }
+
+            // Subtle bright green badge dot when Eye Control camera tracking is actively ON
+            if (eyeActive) {
+                val badgeR = radius * 0.24f
+                val bx = cx + radius * 0.68f
+                val by = cy - radius * 0.68f
+                dotPaint.color = Color.WHITE
+                canvas.drawCircle(bx, by, badgeR + 2f, dotPaint)
+                dotPaint.color = Color.parseColor("#FF2ECC71")
+                canvas.drawCircle(bx, by, badgeR, dotPaint)
             }
         }
     }

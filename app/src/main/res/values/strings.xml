@@ -89,4 +89,10 @@
     <string name="cd_open_link">فتح الرابط</string>
     <string name="cd_back">رجوع</string>
     <string name="cd_delete_hunt">حذف الصيدة</string>
+
+    <!-- Eye Control -->
+    <string name="accessibility_eye_control_summary">تنفيذ التمرير واللايك بالعين فقط داخل التطبيقات</string>
+    <string name="accessibility_eye_control_desc">تُستخدم خدمة إمكانية الوصول في SAYD لتنفيذ حركات التمرير لأعلى ولأسفل والنقر المزدوج (لايك) عند تفعيل ميزة التحكم بالعين فقط. لا يقرأ التطبيق أي محتوى من الشاشة ولا يرسل أي بيانات كاميرا لأي خادم.</string>
+    <string name="notif_channel_eye_name">خدمة التحكم بالعين</string>
+    <string name="notif_channel_eye_desc">إشعار تشغيل الكاميرا الأمامية محليًا لتتبع حركة العين والرمش بدون تسجيل أو رفع فيديو.</string>
 </resources>

@@ -13,6 +13,8 @@ import com.example.data.HuntStatus
 import com.example.data.SaydDatabase
 import com.example.data.SaydSettings
 import com.example.data.SettingsRepository
+import com.example.eye.EyeControlSnapshot
+import com.example.eye.EyeControlStateBus
 import com.example.media.BitmapUtils
 import com.example.service.SaydNotificationManager
 import com.example.service.ServiceSnapshot
@@ -65,6 +67,8 @@ class SaydViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     val serviceState: StateFlow<ServiceSnapshot> = ServiceStateBus.state
+
+    val eyeControlState: StateFlow<EyeControlSnapshot> = EyeControlStateBus.state
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -271,5 +275,13 @@ class SaydViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: String) {
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
+    }
+
+    fun setEyeSensitivity(level: String) {
+        viewModelScope.launch { settingsRepository.setEyeSensitivity(level) }
+    }
+
+    fun setEyeSwapEyes(swap: Boolean) {
+        viewModelScope.launch { settingsRepository.setEyeSwapEyes(swap) }
     }
 }

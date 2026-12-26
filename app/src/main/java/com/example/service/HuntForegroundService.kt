@@ -1,11 +1,13 @@
 package com.example.service
 
+import android.Manifest
 import android.app.Activity
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -19,11 +21,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import android.widget.Toast
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.ai.SaydAiPipeline
@@ -34,6 +38,9 @@ import com.example.data.HuntStatus
 import com.example.data.SaydDatabase
 import com.example.data.SaydSettings
 import com.example.data.SettingsRepository
+import com.example.eye.EyeControlService
+import com.example.eye.EyeControlStateBus
+import com.example.eye.SaydAccessibilityService
 import com.example.media.BitmapUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -96,6 +103,7 @@ class HuntForegroundService : Service() {
 
     private var resetButtonJob: Job? = null
     private var settingsJob: Job? = null
+    private var eyeStateJob: Job? = null
 
     private var captureWidth = 720
     private var captureHeight = 1280
@@ -112,6 +120,11 @@ class HuntForegroundService : Service() {
             settingsRepository.settings.collectLatest { settings ->
                 currentSettings = settings
                 floatingButton?.updateAppearance(settings.buttonSizeDp, settings.buttonOpacity)
+            }
+        }
+        eyeStateJob = serviceScope.launch {
+            EyeControlStateBus.state.collectLatest { snapshot ->
+                floatingButton?.setEyeControlRunning(snapshot.isRunning)
             }
         }
     }
@@ -256,6 +269,7 @@ class HuntForegroundService : Service() {
                         triggerHuntCapture()
                     }
                 },
+                onToggleEyeControl = { toggleEyeControlFromMenu() },
                 onSelectRegion = { openRegionSelector() },
                 onToggleVideoWatch = { toggleVideoWatchMode() },
                 onOpenApp = {
@@ -268,6 +282,66 @@ class HuntForegroundService : Service() {
             )
         }
         floatingButton?.show(currentSettings.buttonSizeDp, currentSettings.buttonOpacity)
+        floatingButton?.setEyeControlRunning(EyeControlStateBus.state.value.isRunning)
+    }
+
+    private fun toggleEyeControlFromMenu() {
+        if (EyeControlStateBus.state.value.isRunning) {
+            runCatching { startService(EyeControlService.createStopIntent(this)) }
+                .onFailure { EyeControlStateBus.setRunning(false) }
+            Toast.makeText(this, "تم إيقاف التحكم بالعين", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val hasCamera = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasAccessibility = isAccessibilityServiceEnabled()
+
+        if (!hasCamera || !hasAccessibility) {
+            val msg = if (!hasCamera) {
+                "فعّل صلاحية الكاميرا من صفحة التحكم بالعين"
+            } else {
+                "فعّل خدمة إمكانية الوصول من صفحة التحكم بالعين"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            openEyeControlScreenInApp()
+            return
+        }
+
+        try {
+            ContextCompat.startForegroundService(this, EyeControlService.createStartIntent(this))
+            Toast.makeText(this, "تم تشغيل التحكم بالعين", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Log.w(TAG, "Background camera FGS start blocked: ${e.message}")
+            Toast.makeText(
+                this,
+                "افتح صفحة التحكم بالعين واضغط تشغيل لأن النظام منع بدء الكاميرا من الخلفية",
+                Toast.LENGTH_LONG
+            ).show()
+            openEyeControlScreenInApp()
+        }
+    }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        if (SaydAccessibilityService.isConnected()) return true
+        return runCatching {
+            val enabled = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            val expected = "$packageName/${SaydAccessibilityService::class.java.name}"
+            enabled.split(':').any { it.equals(expected, ignoreCase = true) }
+        }.getOrDefault(false)
+    }
+
+    private fun openEyeControlScreenInApp() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(MainActivity.EXTRA_OPEN_EYE_CONTROL, true)
+        }
+        runCatching { startActivity(intent) }
     }
 
     private fun openRegionSelector() {
@@ -865,6 +939,7 @@ class HuntForegroundService : Service() {
 
     override fun onDestroy() {
         settingsJob?.cancel()
+        eyeStateJob?.cancel()
         activeHuntJob?.cancel()
         watchJob?.cancel()
         clearWatchedFrames()

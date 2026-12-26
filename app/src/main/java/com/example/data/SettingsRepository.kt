@@ -20,7 +20,9 @@ data class SaydSettings(
     val buttonSizeDp: Int = 50,
     val buttonOpacity: Float = 0.78f,
     val headsUpForHigh: Boolean = true,
-    val themeMode: String = "system"
+    val themeMode: String = "system",
+    val eyeSensitivity: String = "BALANCED",
+    val eyeSwapEyes: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -32,6 +34,8 @@ class SettingsRepository(private val context: Context) {
         val BUTTON_OPACITY = floatPreferencesKey("button_opacity")
         val HEADS_UP_FOR_HIGH = booleanPreferencesKey("heads_up_for_high")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val EYE_SENSITIVITY = stringPreferencesKey("eye_sensitivity")
+        val EYE_SWAP_EYES = booleanPreferencesKey("eye_swap_eyes")
     }
 
     val settings: Flow<SaydSettings> = context.saydDataStore.data.map { prefs ->
@@ -41,7 +45,9 @@ class SettingsRepository(private val context: Context) {
             buttonSizeDp = (prefs[Keys.BUTTON_SIZE_DP] ?: 50).coerceIn(48, 60),
             buttonOpacity = (prefs[Keys.BUTTON_OPACITY] ?: 0.78f).coerceIn(0.45f, 0.95f),
             headsUpForHigh = prefs[Keys.HEADS_UP_FOR_HIGH] ?: true,
-            themeMode = prefs[Keys.THEME_MODE] ?: "system"
+            themeMode = prefs[Keys.THEME_MODE] ?: "system",
+            eyeSensitivity = prefs[Keys.EYE_SENSITIVITY] ?: "BALANCED",
+            eyeSwapEyes = prefs[Keys.EYE_SWAP_EYES] ?: false
         )
     }
 
@@ -67,5 +73,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: String) {
         context.saydDataStore.edit { it[Keys.THEME_MODE] = mode }
+    }
+
+    suspend fun setEyeSensitivity(level: String) {
+        context.saydDataStore.edit { it[Keys.EYE_SENSITIVITY] = level }
+    }
+
+    suspend fun setEyeSwapEyes(swap: Boolean) {
+        context.saydDataStore.edit { it[Keys.EYE_SWAP_EYES] = swap }
     }
 }

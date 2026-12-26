@@ -71,11 +71,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
+import com.example.eye.EyeControlService
+import com.example.eye.EyeControlStateBus
+import com.example.eye.SaydAccessibilityService
 import com.example.service.HuntForegroundService
 import com.example.service.SaydNotificationManager
 import com.example.ui.GalleryScanState
 import com.example.ui.SaydViewModel
 import com.example.ui.screens.DeveloperScreen
+import com.example.ui.screens.EyeControlScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HuntDetailScreen
 import com.example.ui.screens.LibraryScreen
@@ -98,7 +102,12 @@ private enum class SaydTab(
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_OPEN_EYE_CONTROL = "extra_open_eye_control"
+    }
+
     private val pendingOpenHuntId = MutableStateFlow<Long?>(null)
+    private val pendingOpenEyeControl = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,12 +120,15 @@ class MainActivity : ComponentActivity() {
             val viewModel: SaydViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val pendingId by pendingOpenHuntId.collectAsStateWithLifecycle()
+            val openEyeControl by pendingOpenEyeControl.collectAsStateWithLifecycle()
 
             SaydTheme(themeMode = settings.themeMode) {
                 SaydAppRoot(
                     viewModel = viewModel,
                     pendingOpenHuntId = pendingId,
                     onConsumePendingHuntId = { pendingOpenHuntId.value = null },
+                    pendingOpenEyeControl = openEyeControl,
+                    onConsumePendingEyeControl = { pendingOpenEyeControl.value = false },
                     onOpenUrl = ::openExternalUrl,
                     onCopyUrl = ::copyUrlToClipboard
                 )
@@ -134,6 +146,9 @@ class MainActivity : ComponentActivity() {
         val huntId = intent?.getLongExtra(SaydNotificationManager.EXTRA_HUNT_ID, -1L) ?: -1L
         if (huntId > 0L) {
             pendingOpenHuntId.value = huntId
+        }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_EYE_CONTROL, false) == true) {
+            pendingOpenEyeControl.value = true
         }
     }
 
@@ -160,6 +175,8 @@ private fun SaydAppRoot(
     viewModel: SaydViewModel,
     pendingOpenHuntId: Long?,
     onConsumePendingHuntId: () -> Unit,
+    pendingOpenEyeControl: Boolean,
+    onConsumePendingEyeControl: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit
 ) {
@@ -172,6 +189,7 @@ private fun SaydAppRoot(
     val allHunts by viewModel.allHunts.collectAsStateWithLifecycle()
     val filteredHunts by viewModel.filteredHunts.collectAsStateWithLifecycle()
     val serviceState by viewModel.serviceState.collectAsStateWithLifecycle()
+    val eyeControlState by viewModel.eyeControlState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val galleryScanState by viewModel.galleryScanState.collectAsStateWithLifecycle()
@@ -179,11 +197,14 @@ private fun SaydAppRoot(
 
     var currentTab by rememberSaveable { mutableStateOf(SaydTab.HUNT) }
     var activeDetailHuntId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showEyeControl by rememberSaveable { mutableStateOf(false) }
 
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasNotificationPermission by remember {
         mutableStateOf(checkNotificationPermission(context))
     }
+    var hasCameraPermission by remember { mutableStateOf(checkCameraPermission(context)) }
+    var isAccessibilityEnabled by remember { mutableStateOf(checkAccessibilityEnabled(context)) }
 
     // Refresh permissions whenever returning from Android system Settings
     DisposableEffect(lifecycleOwner) {
@@ -191,6 +212,10 @@ private fun SaydAppRoot(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasOverlayPermission = Settings.canDrawOverlays(context)
                 hasNotificationPermission = checkNotificationPermission(context)
+                hasCameraPermission = checkCameraPermission(context)
+                val accEnabled = checkAccessibilityEnabled(context)
+                isAccessibilityEnabled = accEnabled
+                EyeControlStateBus.setAccessibilityEnabled(accEnabled)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -249,11 +274,81 @@ private fun SaydAppRoot(
         }
     }
 
+    var pendingStartEyeAfterCamera by remember { mutableStateOf(false) }
+
+    val startEyeControlService: () -> Unit = {
+        try {
+            ContextCompat.startForegroundService(context, EyeControlService.createStartIntent(context))
+        } catch (e: Exception) {
+            val msg = "تعذّر تشغيل التحكم بالعين: ${e.localizedMessage ?: "خطأ غير متوقع"}"
+            EyeControlStateBus.setRunning(false, errorMessage = msg)
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+        if (pendingStartEyeAfterCamera) {
+            pendingStartEyeAfterCamera = false
+            if (granted) {
+                if (checkAccessibilityEnabled(context)) {
+                    startEyeControlService()
+                } else {
+                    openAccessibilitySettings(context)
+                    scope.launch {
+                        snackbarHostState.showSnackbar("فعّل خدمة إمكانية الوصول لتنفيذ التمرير بالعين")
+                    }
+                }
+            } else {
+                scope.launch {
+                    snackbarHostState.showSnackbar("صلاحية الكاميرا مطلوبة لتتبع حركة العين")
+                }
+            }
+        }
+    }
+
+    val startEyeControlFlow: () -> Unit = {
+        when {
+            !checkCameraPermission(context) -> {
+                pendingStartEyeAfterCamera = true
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+            !checkAccessibilityEnabled(context) -> {
+                openAccessibilitySettings(context)
+                scope.launch {
+                    snackbarHostState.showSnackbar("فعّل خدمة إمكانية الوصول للتطبيق ثم ارجع واضغط تشغيل")
+                }
+            }
+            else -> startEyeControlService()
+        }
+    }
+
+    val stopEyeControlFlow: () -> Unit = {
+        runCatching { context.startService(EyeControlService.createStopIntent(context)) }
+            .onFailure { EyeControlStateBus.setRunning(false) }
+    }
+
     // Navigate directly to Hunt Detail when opened from notification
     LaunchedEffect(pendingOpenHuntId) {
         if (pendingOpenHuntId != null && pendingOpenHuntId > 0L) {
+            showEyeControl = false
             activeDetailHuntId = pendingOpenHuntId
             onConsumePendingHuntId()
+        }
+    }
+
+    // Navigate directly to Eye Control screen when opened from floating menu or notification
+    LaunchedEffect(pendingOpenEyeControl) {
+        if (pendingOpenEyeControl) {
+            activeDetailHuntId = null
+            hasCameraPermission = checkCameraPermission(context)
+            val acc = checkAccessibilityEnabled(context)
+            isAccessibilityEnabled = acc
+            EyeControlStateBus.setAccessibilityEnabled(acc)
+            showEyeControl = true
+            onConsumePendingEyeControl()
         }
     }
 
@@ -266,8 +361,8 @@ private fun SaydAppRoot(
         }
     }
 
-    // Back handler for secondary tabs when not inside detail screen
-    BackHandler(enabled = activeDetailHuntId == null && currentTab != SaydTab.HUNT) {
+    // Back handler for secondary tabs when not inside detail screen or eye control screen
+    BackHandler(enabled = activeDetailHuntId == null && !showEyeControl && currentTab != SaydTab.HUNT) {
         currentTab = SaydTab.HUNT
     }
 
@@ -315,7 +410,7 @@ private fun SaydAppRoot(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 840.dp
-        val showChrome = activeDetailHuntId == null
+        val showChrome = activeDetailHuntId == null && !showEyeControl
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -421,6 +516,22 @@ private fun SaydAppRoot(
                                 }
                             }
                         )
+                    } else if (showEyeControl) {
+                        EyeControlScreen(
+                            eyeState = eyeControlState,
+                            settings = settings,
+                            hasCameraPermission = hasCameraPermission,
+                            isAccessibilityEnabled = isAccessibilityEnabled,
+                            onBack = { showEyeControl = false },
+                            onRequestCameraPermission = {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            },
+                            onOpenAccessibilitySettings = { openAccessibilitySettings(context) },
+                            onStartEyeControl = startEyeControlFlow,
+                            onStopEyeControl = stopEyeControlFlow,
+                            onSetSensitivity = viewModel::setEyeSensitivity,
+                            onSetSwapEyes = viewModel::setEyeSwapEyes
+                        )
                     } else {
                         when (currentTab) {
                             SaydTab.HUNT -> HomeScreen(
@@ -444,6 +555,14 @@ private fun SaydAppRoot(
                                 },
                                 onOpenLibrary = { currentTab = SaydTab.LIBRARY },
                                 onOpenHuntDetails = { id -> activeDetailHuntId = id },
+                                onOpenEyeControl = {
+                                    hasCameraPermission = checkCameraPermission(context)
+                                    val acc = checkAccessibilityEnabled(context)
+                                    isAccessibilityEnabled = acc
+                                    EyeControlStateBus.setAccessibilityEnabled(acc)
+                                    showEyeControl = true
+                                },
+                                isEyeControlRunning = eyeControlState.isRunning,
                                 onOpenUrl = onOpenUrl,
                                 onCopyUrl = copyWithFeedback
                             )
@@ -500,6 +619,32 @@ private fun openOverlaySettings(context: android.content.Context) {
         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
         Uri.parse("package:${context.packageName}")
     ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+private fun checkCameraPermission(context: android.content.Context): Boolean {
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun checkAccessibilityEnabled(context: android.content.Context): Boolean {
+    if (SaydAccessibilityService.isConnected()) return true
+    return runCatching {
+        val enabledServices = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val expected = "${context.packageName}/${SaydAccessibilityService::class.java.name}"
+        enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
+    }.getOrDefault(false)
+}
+
+private fun openAccessibilitySettings(context: android.content.Context) {
+    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }

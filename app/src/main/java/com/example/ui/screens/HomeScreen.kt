@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,6 +80,8 @@ fun HomeScreen(
     onPickGalleryImage: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenHuntDetails: (Long) -> Unit,
+    onOpenEyeControl: () -> Unit,
+    isEyeControlRunning: Boolean,
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit
 ) {
@@ -210,6 +213,31 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(text = "اختيار صورة من المعرض")
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenEyeControl,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("open_eye_control_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(
+                            1.2.dp,
+                            if (isEyeControlRunning) VerifiedGreen else MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            tint = if (isEyeControlRunning) VerifiedGreen else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isEyeControlRunning) "التحكم بالعين (شغّال)" else "التحكم بالعين",
+                            color = if (isEyeControlRunning) VerifiedGreen else MaterialTheme.colorScheme.onSurface
+                        )
                     }
 
                     if (!serviceState.isRunning && serviceState.errorMessage.isNotBlank()) {
