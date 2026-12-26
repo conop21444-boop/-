@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +42,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -92,18 +96,24 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
                 .testTag("home_screen"),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Clean centered clay-craft brand header
+            // Subtle side badge + Clean centered clay-craft brand header
             item {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PalestineFlagBadge()
+                    }
+
                     ClayLogoBadge(size = 104.dp)
 
                     Text(
@@ -387,3 +397,50 @@ private fun CompactPermissionRow(
         }
     }
 }
+
+@Composable
+private fun PalestineFlagBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.testTag("palestine_free_badge"),
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "فلسطين حرة",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Surface(
+                shape = RoundedCornerShape(2.dp),
+                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.25f))
+            ) {
+                Canvas(
+                    modifier = Modifier.size(width = 20.dp, height = 13.dp)
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val stripeH = h / 3f
+                    // Black, White, Green horizontal stripes
+                    drawRect(color = Color(0xFF111111), topLeft = Offset.Zero, size = Size(w, stripeH))
+                    drawRect(color = Color.White, topLeft = Offset(0f, stripeH), size = Size(w, stripeH))
+                    drawRect(color = Color(0xFF007A3D), topLeft = Offset(0f, stripeH * 2f), size = Size(w, stripeH))
+                    // Red hoist triangle on the left
+                    val triangle = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(w * 0.44f, h / 2f)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    drawPath(path = triangle, color = Color(0xFFCE1126))
+                }
+            }
+        }
+    }
+}
+
