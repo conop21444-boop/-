@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.etkalemarabi.kmvxqr"
     minSdk = 24
     targetSdk = 37
-    versionCode = 16
-    versionName = "2.6"
+    versionCode = 18
+    versionName = "2.8"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

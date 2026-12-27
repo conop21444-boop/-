@@ -5,13 +5,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -44,6 +44,8 @@ import com.example.R
 import com.example.data.SettingsRepository
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
@@ -57,13 +59,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val TAG = "EyeControlService"
 
 /**
- * Foreground camera service running on-device MediaPipe Face Landmarker offline
- * to detect:
- *  - 3 consecutive both-eye blinks -> Like (center double-tap)
- *  - User's real left eye closed + right eye looking down -> Next video (swipe up)
- *  - User's real left eye closed + right eye looking strongly up -> Previous video (swipe down)
+ * High-speed, hardened foreground camera service running on-device MediaPipe Face Landmarker:
+ *  - 2 consecutive both-eye blinks -> Like (center double-tap)
+ *  - Quick real left-eye wink -> Next video (swipe up)
+ *  - Quick real right-eye wink -> Previous video (swipe down)
  *
- * Zero camera frames are ever saved, recorded, or transmitted off the device.
+ * Real-device reliability & performance safeguards:
+ *  - 320x240 compact capture resolution (2.25x fewer pixels than 480x360)
+ *  - Zero Bitmap rotation copy (native MediaPipe ImageProcessingOptions)
+ *  - Single-in-flight busy guard (zero queued lag, minimal GC churn, cooler phone)
+ *  - GPU delegate with BOTH init-time AND runtime watchdog fallback to CPU
+ *  - Auto-stops immediately when screen locks (ACTION_SCREEN_OFF) to protect battery
+ *  - Zero camera frames ever saved, recorded, or transmitted off the device
  */
 class EyeControlService : LifecycleService() {
 
@@ -72,21 +79,58 @@ class EyeControlService : LifecycleService() {
     private val engine = EyeGestureEngine()
     private val isStopping = AtomicBoolean(false)
     private val isStarted = AtomicBoolean(false)
+    private val isInferenceBusy = AtomicBoolean(false)
+    private val gpuFallbackInProgress = AtomicBoolean(false)
 
     @Volatile
     private var currentSwapEyes: Boolean = false
 
     @Volatile
+    private var currentYoutubeHighQuality: Int = 720
+
+    @Volatile
     private var faceLandmarker: FaceLandmarker? = null
+
+    @Volatile
+    private var isUsingGpu: Boolean = false
+
+    @Volatile
+    private var receivedResultSinceInit: Boolean = false
+
+    @Volatile
+    private var firstFrameSentAtMs: Long = 0L
+
+    @Volatile
+    private var inferenceStartedAtMs: Long = 0L
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var lastFrameTimestampMs: Long = 0L
-    private var lastAnalyzedWallMs: Long = 0L
     private var lastFeedbackAtMs: Long = 0L
+    private var screenOffReceiverRegistered: Boolean = false
+
+    // Real measured FPS diagnostic (updated ~1x per second)
+    private var fpsWindowStartMs: Long = 0L
+    private var fpsFrameCounter: Int = 0
+    @Volatile
+    private var measuredFps: Int = 0
+
+    // Cached ImageProcessingOptions so we never re-allocate per frame
+    private var cachedRotation: Int = -1
+    private var cachedProcessingOptions: ImageProcessingOptions =
+        ImageProcessingOptions.builder().setRotationDegrees(0).build()
 
     private var windowManager: WindowManager? = null
     private var feedbackPillView: TextView? = null
     private val hideFeedbackRunnable = Runnable { removeFeedbackPill() }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                Log.d(TAG, "Screen turned off — stopping EyeControlService to save battery")
+                stopAndSelf()
+            }
+        }
+    }
 
     companion object {
         const val ACTION_START = "com.example.eye.ACTION_START"
@@ -94,7 +138,8 @@ class EyeControlService : LifecycleService() {
 
         private const val CHANNEL_ID = "sayd_eye_control"
         private const val NOTIFICATION_ID = 6200
-        private const val MIN_FRAME_INTERVAL_MS = 48L // ~21 FPS cap to balance responsiveness & battery
+        private const val INFERENCE_STUCK_RESET_MS = 650L
+        private const val GPU_WATCHDOG_TIMEOUT_MS = 2200L
 
         fun createStartIntent(context: Context): Intent =
             Intent(context, EyeControlService::class.java).apply {
@@ -111,16 +156,37 @@ class EyeControlService : LifecycleService() {
         super.onCreate()
         windowManager = getSystemService(WindowManager::class.java)
         ensureNotificationChannel()
+        registerScreenOffReceiver()
 
         lifecycleScope.launch {
             SettingsRepository(applicationContext).settings.collectLatest { s ->
                 currentSwapEyes = s.eyeSwapEyes
+                currentYoutubeHighQuality = s.eyeYoutubeHighQuality
                 engine.configure(
                     sensitivity = EyeSensitivity.fromName(s.eyeSensitivity),
                     swapEyes = s.eyeSwapEyes
                 )
             }
         }
+    }
+
+    private fun registerScreenOffReceiver() {
+        if (screenOffReceiverRegistered) return
+        runCatching {
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenOffReceiver, filter)
+            }
+            screenOffReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterScreenOffReceiver() {
+        if (!screenOffReceiverRegistered) return
+        runCatching { unregisterReceiver(screenOffReceiver) }
+        screenOffReceiverRegistered = false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -170,6 +236,7 @@ class EyeControlService : LifecycleService() {
             runCatching {
                 val initial = SettingsRepository(applicationContext).settings.first()
                 currentSwapEyes = initial.eyeSwapEyes
+                currentYoutubeHighQuality = initial.eyeYoutubeHighQuality
                 engine.configure(
                     sensitivity = EyeSensitivity.fromName(initial.eyeSensitivity),
                     swapEyes = initial.eyeSwapEyes
@@ -224,7 +291,7 @@ class EyeControlService : LifecycleService() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("التحكم بالعين شغّال")
-            .setContentText("الكاميرا تعمل محليًا فقط بدون تسجيل أو رفع")
+            .setContentText("الكاميرا تعمل محليًا فقط وتتوقف تلقائيًا عند قفل الشاشة")
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -242,39 +309,61 @@ class EyeControlService : LifecycleService() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
     }
 
+    private fun buildLandmarker(useGpu: Boolean): FaceLandmarker {
+        val baseBuilder = BaseOptions.builder()
+            .setModelAssetPath("face_landmarker.task")
+            .setDelegate(if (useGpu) Delegate.GPU else Delegate.CPU)
+
+        val options = FaceLandmarker.FaceLandmarkerOptions.builder()
+            .setBaseOptions(baseBuilder.build())
+            .setRunningMode(RunningMode.LIVE_STREAM)
+            .setNumFaces(1)
+            .setMinFaceDetectionConfidence(0.45f)
+            .setMinFacePresenceConfidence(0.45f)
+            .setMinTrackingConfidence(0.45f)
+            .setOutputFaceBlendshapes(true)
+            .setResultListener { result, _ ->
+                receivedResultSinceInit = true
+                isInferenceBusy.set(false)
+                handleLandmarkerResult(result)
+            }
+            .setErrorListener { error ->
+                isInferenceBusy.set(false)
+                Log.e(TAG, "FaceLandmarker error (gpu=$isUsingGpu)", error)
+                if (isStopping.get()) return@setErrorListener
+                if (isUsingGpu) {
+                    scheduleRuntimeFallbackToCpu("GPU runtime error: ${error.message}")
+                } else {
+                    EyeControlStateBus.setError("تعذّر تحليل الوجه، جرّب إضاءة أوضح")
+                }
+            }
+            .build()
+
+        return FaceLandmarker.createFromOptions(applicationContext, options)
+    }
+
     private fun initFaceLandmarkerAndCamera() {
         analyzerExecutor.execute {
             try {
                 if (isStopping.get()) return@execute
-                val baseOptions = BaseOptions.builder()
-                    .setModelAssetPath("face_landmarker.task")
-                    .build()
+                var usingGpu = true
+                val created = try {
+                    buildLandmarker(useGpu = true)
+                } catch (gpuError: Throwable) {
+                    Log.w(TAG, "GPU delegate unavailable at init, using CPU: ${gpuError.message}")
+                    usingGpu = false
+                    buildLandmarker(useGpu = false)
+                }
 
-                val options = FaceLandmarker.FaceLandmarkerOptions.builder()
-                    .setBaseOptions(baseOptions)
-                    .setRunningMode(RunningMode.LIVE_STREAM)
-                    .setNumFaces(1)
-                    .setMinFaceDetectionConfidence(0.5f)
-                    .setMinFacePresenceConfidence(0.5f)
-                    .setMinTrackingConfidence(0.5f)
-                    .setOutputFaceBlendshapes(true)
-                    .setResultListener { result, _ ->
-                        handleLandmarkerResult(result)
-                    }
-                    .setErrorListener { error ->
-                        Log.e(TAG, "FaceLandmarker error", error)
-                        if (!isStopping.get()) {
-                            EyeControlStateBus.setError("تعذّر تحليل الوجه، جرّب إضاءة أوضح")
-                        }
-                    }
-                    .build()
-
-                val created = FaceLandmarker.createFromOptions(applicationContext, options)
                 if (isStopping.get()) {
                     runCatching { created.close() }
                     return@execute
                 }
+                isUsingGpu = usingGpu
+                receivedResultSinceInit = false
+                firstFrameSentAtMs = 0L
                 faceLandmarker = created
+                EyeControlStateBus.setDelegateMode(usingGpu)
                 mainHandler.post {
                     if (!isStopping.get()) {
                         startCamera()
@@ -289,6 +378,47 @@ class EyeControlService : LifecycleService() {
                     )
                     stopAndSelf()
                 }
+            }
+        }
+    }
+
+    private fun scheduleRuntimeFallbackToCpu(reason: String) {
+        if (isStopping.get() || !isUsingGpu) return
+        if (!gpuFallbackInProgress.compareAndSet(false, true)) return
+        Log.w(TAG, "Falling back from GPU to CPU: $reason")
+        analyzerExecutor.execute {
+            try {
+                if (isStopping.get()) return@execute
+                val old = faceLandmarker
+                faceLandmarker = null
+                runCatching { old?.close() }
+
+                val cpuLandmarker = buildLandmarker(useGpu = false)
+                if (isStopping.get()) {
+                    runCatching { cpuLandmarker.close() }
+                    return@execute
+                }
+                isUsingGpu = false
+                receivedResultSinceInit = false
+                firstFrameSentAtMs = 0L
+                fpsWindowStartMs = 0L
+                fpsFrameCounter = 0
+                isInferenceBusy.set(false)
+                faceLandmarker = cpuLandmarker
+                EyeControlStateBus.setDelegateMode(false)
+                EyeControlStateBus.setError("")
+                Log.d(TAG, "Switched cleanly to CPU delegate")
+            } catch (e: Exception) {
+                Log.e(TAG, "CPU fallback failed", e)
+                mainHandler.post {
+                    EyeControlStateBus.setRunning(
+                        running = false,
+                        errorMessage = "تعذّر تشغيل نموذج تتبع العين على هذا الجهاز"
+                    )
+                    stopAndSelf()
+                }
+            } finally {
+                gpuFallbackInProgress.set(false)
             }
         }
     }
@@ -310,10 +440,11 @@ class EyeControlService : LifecycleService() {
                     return@addListener
                 }
 
+                // Compact 320x240 target dramatically boosts FPS on budget/midrange phones
                 val resolutionSelector = ResolutionSelector.Builder()
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            Size(480, 360),
+                            Size(320, 240),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                         )
                     )
@@ -336,7 +467,6 @@ class EyeControlService : LifecycleService() {
                     analysis
                 )
 
-                // Monitor real-world camera errors (e.g., another app / video call takes the camera)
                 camera.cameraInfo.cameraState.observe(this) { state ->
                     val err = state.error ?: return@observe
                     if (isStopping.get()) return@observe
@@ -353,11 +483,11 @@ class EyeControlService : LifecycleService() {
                     }
                     Log.w(TAG, "Camera state error code=${err.code}")
                     EyeControlStateBus.setRunning(running = false, errorMessage = msg)
-                    showFeedbackPill("انقطعت الكاميرا")
+                    showFeedbackPill("انقطعت الكاميرا", Color.argb(220, 186, 50, 38))
                     stopAndSelf()
                 }
 
-                Log.d(TAG, "Front camera bound for eye tracking")
+                Log.d(TAG, "Front camera bound (320x240, gpu=$isUsingGpu)")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to bind front camera", e)
                 EyeControlStateBus.setRunning(
@@ -369,42 +499,56 @@ class EyeControlService : LifecycleService() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun processingOptionsFor(rotationDegrees: Int): ImageProcessingOptions {
+        if (cachedRotation != rotationDegrees) {
+            cachedRotation = rotationDegrees
+            cachedProcessingOptions = ImageProcessingOptions.builder()
+                .setRotationDegrees(rotationDegrees)
+                .build()
+        }
+        return cachedProcessingOptions
+    }
+
     private fun analyzeFrame(imageProxy: ImageProxy) {
         try {
-            if (isStopping.get()) return
+            if (isStopping.get() || gpuFallbackInProgress.get()) return
             val landmarker = faceLandmarker ?: return
             val now = SystemClock.uptimeMillis()
-            if (now - lastAnalyzedWallMs < MIN_FRAME_INTERVAL_MS) return
-            lastAnalyzedWallMs = now
 
-            val rawBitmap = imageProxy.toBitmap()
-            val rotation = imageProxy.imageInfo.rotationDegrees
-            val orientedBitmap = if (rotation != 0) {
-                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                val rotated = Bitmap.createBitmap(
-                    rawBitmap,
-                    0,
-                    0,
-                    rawBitmap.width,
-                    rawBitmap.height,
-                    matrix,
-                    false
-                )
-                if (rotated !== rawBitmap && !rawBitmap.isRecycled) {
-                    rawBitmap.recycle()
+            // Watchdog: if GPU delegate silently stalls with 0 callbacks, switch to CPU automatically
+            if (isUsingGpu && !receivedResultSinceInit && firstFrameSentAtMs > 0L &&
+                now - firstFrameSentAtMs > GPU_WATCHDOG_TIMEOUT_MS
+            ) {
+                scheduleRuntimeFallbackToCpu("GPU watchdog timeout (${now - firstFrameSentAtMs}ms without result)")
+                return
+            }
+
+            // Single-in-flight guard: drops redundant frames BEFORE allocating any Bitmap
+            if (isInferenceBusy.get()) {
+                if (now - inferenceStartedAtMs > INFERENCE_STUCK_RESET_MS) {
+                    isInferenceBusy.set(false)
+                } else {
+                    return
                 }
-                rotated
-            } else {
-                rawBitmap
             }
 
             val timestampMs = if (now <= lastFrameTimestampMs) lastFrameTimestampMs + 1L else now
             lastFrameTimestampMs = timestampMs
+            if (firstFrameSentAtMs == 0L) firstFrameSentAtMs = now
+            inferenceStartedAtMs = now
 
-            val mpImage = BitmapImageBuilder(orientedBitmap).build()
-            landmarker.detectAsync(mpImage, timestampMs)
+            if (!isInferenceBusy.compareAndSet(false, true)) return
+
+            val bitmap = imageProxy.toBitmap()
+            val mpImage = BitmapImageBuilder(bitmap).build()
+            val opts = processingOptionsFor(imageProxy.imageInfo.rotationDegrees)
+            landmarker.detectAsync(mpImage, opts, timestampMs)
         } catch (e: Exception) {
+            isInferenceBusy.set(false)
             Log.w(TAG, "Frame analysis skipped: ${e.message}")
+            if (isUsingGpu && !receivedResultSinceInit) {
+                scheduleRuntimeFallbackToCpu("detectAsync threw on GPU: ${e.message}")
+            }
         } finally {
             imageProxy.close()
         }
@@ -412,18 +556,31 @@ class EyeControlService : LifecycleService() {
 
     private fun handleLandmarkerResult(result: FaceLandmarkerResult) {
         if (isStopping.get()) return
+
+        val wallNow = SystemClock.uptimeMillis()
+        if (fpsWindowStartMs == 0L) {
+            fpsWindowStartMs = wallNow
+            fpsFrameCounter = 1
+        } else {
+            fpsFrameCounter++
+            val elapsed = wallNow - fpsWindowStartMs
+            if (elapsed >= 900L && elapsed > 0L) {
+                measuredFps = ((fpsFrameCounter * 1000f) / elapsed).toInt().coerceAtLeast(1)
+                fpsWindowStartMs = wallNow
+                fpsFrameCounter = 0
+            }
+        }
+
         val blendshapesOptional = result.faceBlendshapes()
         if (!blendshapesOptional.isPresent || blendshapesOptional.get().isEmpty()) {
             EyeControlStateBus.updateLive(
                 faceDetected = false,
                 leftEyeClosed = false,
                 rightEyeClosed = false,
-                rightGaze = EyeGazeDirection.NONE,
                 blinkCount = 0,
                 leftBlinkScore = 0f,
                 rightBlinkScore = 0f,
-                rightDownScore = 0f,
-                rightUpScore = 0f
+                fps = measuredFps
             )
             return
         }
@@ -431,37 +588,27 @@ class EyeControlService : LifecycleService() {
         val categories = blendshapesOptional.get()[0]
         var eyeBlinkLeft = 0f
         var eyeBlinkRight = 0f
-        var eyeLookDownRight = 0f
-        var eyeLookUpRight = 0f
-        var eyeLookDownLeft = 0f
-        var eyeLookUpLeft = 0f
-
         for (cat in categories) {
             when (cat.categoryName()) {
                 "eyeBlinkLeft" -> eyeBlinkLeft = cat.score()
                 "eyeBlinkRight" -> eyeBlinkRight = cat.score()
-                "eyeLookDownRight" -> eyeLookDownRight = cat.score()
-                "eyeLookUpRight" -> eyeLookUpRight = cat.score()
-                "eyeLookDownLeft" -> eyeLookDownLeft = cat.score()
-                "eyeLookUpLeft" -> eyeLookUpLeft = cat.score()
             }
         }
 
-        val swap = currentSwapEyes
-        val gazeDown = if (swap) eyeLookDownLeft else eyeLookDownRight
-        val gazeUp = if (swap) eyeLookUpLeft else eyeLookUpRight
-        val sampleTimeMs = result.timestampMs().takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+        val sampleTimeMs = result.timestampMs().takeIf { it > 0L } ?: wallNow
+        val inYouTube = EyeControlStateBus.state.value.isYouTubeForeground ||
+            (SaydAccessibilityService.instance?.isYouTubeActiveNow() == true)
+        engine.setTripleBlinkEnabled(inYouTube)
 
         val output = engine.process(
             EyeFrameSample(
                 leftBlink = eyeBlinkLeft,
                 rightBlink = eyeBlinkRight,
-                rightLookDown = gazeDown,
-                rightLookUp = gazeUp,
                 timestampMs = sampleTimeMs
             )
         )
 
+        val swap = currentSwapEyes
         val effectiveLeftBlink = if (swap) eyeBlinkRight else eyeBlinkLeft
         val effectiveRightBlink = if (swap) eyeBlinkLeft else eyeBlinkRight
 
@@ -469,12 +616,10 @@ class EyeControlService : LifecycleService() {
             faceDetected = true,
             leftEyeClosed = output.leftEyeClosed,
             rightEyeClosed = output.rightEyeClosed,
-            rightGaze = output.rightGaze,
             blinkCount = output.blinkCount,
             leftBlinkScore = effectiveLeftBlink,
             rightBlinkScore = effectiveRightBlink,
-            rightDownScore = gazeDown,
-            rightUpScore = gazeUp
+            fps = measuredFps
         )
 
         val action = output.action
@@ -489,7 +634,30 @@ class EyeControlService : LifecycleService() {
         EyeControlStateBus.setAccessibilityEnabled(accessibility != null)
         if (accessibility == null) {
             EyeControlStateBus.setError("فعّل خدمة إمكانية الوصول لتنفيذ التمرير واللايك")
-            showFeedbackPill("فعّل إمكانية الوصول")
+            showFeedbackPill("فعّل إمكانية الوصول", Color.argb(220, 184, 120, 20))
+            return
+        }
+
+        if (action == EyeAction.YOUTUBE_TOGGLE_QUALITY) {
+            triggerGentleHaptic()
+            accessibility.toggleYouTubeQuality(
+                preferredHighQuality = currentYoutubeHighQuality
+            ) { msg, isError, completedLow ->
+                if (isError) {
+                    EyeControlStateBus.setError(msg)
+                    showFeedbackPill(msg, Color.argb(220, 186, 50, 38))
+                } else {
+                    EyeControlStateBus.setError("")
+                    if (completedLow != null) {
+                        EyeControlStateBus.recordAction(action, customLabel = msg)
+                    }
+                    showFeedbackPill(
+                        msg,
+                        if (completedLow == true) Color.argb(220, 184, 120, 20)
+                        else Color.argb(220, 45, 83, 38)
+                    )
+                }
+            }
             return
         }
 
@@ -498,16 +666,15 @@ class EyeControlService : LifecycleService() {
             EyeControlStateBus.setError("")
             EyeControlStateBus.recordAction(action)
             triggerGentleHaptic()
-            showFeedbackPill(
-                when (action) {
-                    EyeAction.LIKE_DOUBLE_TAP -> "لايك"
-                    EyeAction.NEXT_VIDEO -> "التالي"
-                    EyeAction.PREVIOUS_VIDEO -> "السابق"
-                }
-            )
+            when (action) {
+                EyeAction.LIKE_DOUBLE_TAP -> showFeedbackPill("لايك", Color.argb(220, 216, 96, 61))
+                EyeAction.NEXT_VIDEO -> showFeedbackPill("التالي", Color.argb(220, 45, 83, 38))
+                EyeAction.PREVIOUS_VIDEO -> showFeedbackPill("السابق", Color.argb(220, 30, 76, 99))
+                EyeAction.YOUTUBE_TOGGLE_QUALITY -> Unit
+            }
         } else {
             val now = SystemClock.uptimeMillis()
-            if (now - lastFeedbackAtMs > 1200L) {
+            if (now - lastFeedbackAtMs > 1000L) {
                 EyeControlStateBus.setError("تعذّر تنفيذ الحركة الآن")
                 lastFeedbackAtMs = now
             }
@@ -524,33 +691,29 @@ class EyeControlService : LifecycleService() {
             }
             if (vibrator?.hasVibrator() == true) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(35L, VibrationEffect.DEFAULT_AMPLITUDE))
+                    vibrator.vibrate(VibrationEffect.createOneShot(28L, VibrationEffect.DEFAULT_AMPLITUDE))
                 } else {
                     @Suppress("DEPRECATION")
-                    vibrator.vibrate(35L)
+                    vibrator.vibrate(28L)
                 }
             }
         }
     }
 
-    private fun showFeedbackPill(label: String) {
+    private fun showFeedbackPill(label: String, bgColor: Int) {
         if (!Settings.canDrawOverlays(this)) return
         val wm = windowManager ?: return
         mainHandler.removeCallbacks(hideFeedbackRunnable)
 
-        val view = feedbackPillView ?: TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            val hPad = (18 * resources.displayMetrics.density).toInt()
-            val vPad = (9 * resources.displayMetrics.density).toInt()
-            setPadding(hPad, vPad, hPad, vPad)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 999f
-                setColor(Color.argb(215, 36, 78, 32))
+        val view = feedbackPillView ?: run {
+            val tv = TextView(this).apply {
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                val hPad = (18 * resources.displayMetrics.density).toInt()
+                val vPad = (9 * resources.displayMetrics.density).toInt()
+                setPadding(hPad, vPad, hPad, vPad)
             }
-        }.also { tv ->
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             } else {
@@ -569,12 +732,19 @@ class EyeControlService : LifecycleService() {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 y = (76 * resources.displayMetrics.density).toInt()
             }
-            runCatching { wm.addView(tv, params) }
+            val added = runCatching { wm.addView(tv, params) }.isSuccess
+            if (!added) return
             feedbackPillView = tv
+            tv
         }
 
+        view.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 999f
+            setColor(bgColor)
+        }
         view.text = label
-        mainHandler.postDelayed(hideFeedbackRunnable, 950L)
+        mainHandler.postDelayed(hideFeedbackRunnable, 750L)
     }
 
     private fun removeFeedbackPill() {
@@ -587,6 +757,8 @@ class EyeControlService : LifecycleService() {
     private fun stopAndSelf() {
         if (!isStopping.compareAndSet(false, true)) return
         isStarted.set(false)
+        isInferenceBusy.set(false)
+        unregisterScreenOffReceiver()
         mainHandler.post {
             removeFeedbackPill()
             val providerToUnbind = cameraProvider
@@ -608,6 +780,8 @@ class EyeControlService : LifecycleService() {
     override fun onDestroy() {
         isStopping.set(true)
         isStarted.set(false)
+        isInferenceBusy.set(false)
+        unregisterScreenOffReceiver()
         removeFeedbackPill()
         val providerToUnbind = cameraProvider
         cameraProvider = null

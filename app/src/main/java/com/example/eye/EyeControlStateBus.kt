@@ -15,17 +15,11 @@ enum class EyeSensitivity(val labelArabic: String) {
     }
 }
 
-enum class EyeGazeDirection(val labelArabic: String) {
-    NONE("غير مرصود"),
-    CENTER("وسط"),
-    DOWN("تحت"),
-    UP("فوق")
-}
-
 enum class EyeAction(val labelArabic: String) {
     LIKE_DOUBLE_TAP("لايك"),
     NEXT_VIDEO("الفيديو التالي"),
-    PREVIOUS_VIDEO("الفيديو السابق")
+    PREVIOUS_VIDEO("الفيديو السابق"),
+    YOUTUBE_TOGGLE_QUALITY("تبديل جودة يوتيوب")
 }
 
 data class EyeControlSnapshot(
@@ -34,7 +28,6 @@ data class EyeControlSnapshot(
     val faceDetected: Boolean = false,
     val leftEyeClosed: Boolean = false,
     val rightEyeClosed: Boolean = false,
-    val rightGaze: EyeGazeDirection = EyeGazeDirection.NONE,
     val blinkCount: Int = 0,
     val lastAction: EyeAction? = null,
     val lastActionLabel: String = "",
@@ -42,8 +35,10 @@ data class EyeControlSnapshot(
     val errorMessage: String = "",
     val leftBlinkScore: Float = 0f,
     val rightBlinkScore: Float = 0f,
-    val rightDownScore: Float = 0f,
-    val rightUpScore: Float = 0f
+    val fps: Int = 0,
+    val usingGpu: Boolean = false,
+    val isYouTubeForeground: Boolean = false,
+    val youtubeQualityLow: Boolean = false
 )
 
 object EyeControlStateBus {
@@ -54,46 +49,60 @@ object EyeControlStateBus {
         _state.value = _state.value.copy(isAccessibilityEnabled = enabled)
     }
 
-    fun setRunning(running: Boolean, errorMessage: String = "") {
+    fun setRunning(running: Boolean, errorMessage: String = "", usingGpu: Boolean = false) {
         _state.value = _state.value.copy(
             isRunning = running,
             faceDetected = if (running) _state.value.faceDetected else false,
             leftEyeClosed = if (running) _state.value.leftEyeClosed else false,
             rightEyeClosed = if (running) _state.value.rightEyeClosed else false,
-            rightGaze = if (running) _state.value.rightGaze else EyeGazeDirection.NONE,
             blinkCount = 0,
+            fps = if (running) _state.value.fps else 0,
+            usingGpu = if (running) usingGpu else false,
             errorMessage = errorMessage
         )
+    }
+
+    fun setDelegateMode(usingGpu: Boolean) {
+        _state.value = _state.value.copy(usingGpu = usingGpu)
+    }
+
+    fun setYouTubeForeground(inYouTube: Boolean) {
+        if (_state.value.isYouTubeForeground == inYouTube) return
+        _state.value = _state.value.copy(isYouTubeForeground = inYouTube)
+    }
+
+    fun setYouTubeQualityLow(isLow: Boolean) {
+        _state.value = _state.value.copy(youtubeQualityLow = isLow)
     }
 
     fun updateLive(
         faceDetected: Boolean,
         leftEyeClosed: Boolean,
         rightEyeClosed: Boolean,
-        rightGaze: EyeGazeDirection,
         blinkCount: Int,
         leftBlinkScore: Float,
         rightBlinkScore: Float,
-        rightDownScore: Float,
-        rightUpScore: Float
+        fps: Int
     ) {
         _state.value = _state.value.copy(
             faceDetected = faceDetected,
             leftEyeClosed = leftEyeClosed,
             rightEyeClosed = rightEyeClosed,
-            rightGaze = rightGaze,
             blinkCount = blinkCount,
             leftBlinkScore = leftBlinkScore,
             rightBlinkScore = rightBlinkScore,
-            rightDownScore = rightDownScore,
-            rightUpScore = rightUpScore
+            fps = fps
         )
     }
 
-    fun recordAction(action: EyeAction, timestampMs: Long = System.currentTimeMillis()) {
+    fun recordAction(
+        action: EyeAction,
+        customLabel: String = action.labelArabic,
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
         _state.value = _state.value.copy(
             lastAction = action,
-            lastActionLabel = action.labelArabic,
+            lastActionLabel = customLabel,
             lastActionAtMs = timestampMs
         )
     }

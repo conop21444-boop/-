@@ -284,4 +284,8 @@ class SaydViewModel(application: Application) : AndroidViewModel(application) {
     fun setEyeSwapEyes(swap: Boolean) {
         viewModelScope.launch { settingsRepository.setEyeSwapEyes(swap) }
     }
+
+    fun setEyeYoutubeHighQuality(quality: Int) {
+        viewModelScope.launch { settingsRepository.setEyeYoutubeHighQuality(quality) }
+    }
 }

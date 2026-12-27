@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.SaydSettings
 import com.example.eye.EyeControlSnapshot
-import com.example.eye.EyeGazeDirection
 import com.example.eye.EyeSensitivity
 import com.example.ui.components.SaydClayCard
 import com.example.ui.theme.CrosshairOrange
@@ -182,7 +181,7 @@ fun EyeControlScreen(
                         EyePermissionRow(
                             icon = Icons.Rounded.Videocam,
                             title = "الكاميرا الأمامية",
-                            subtitle = "تتبع حركة العين محليًا فقط",
+                            subtitle = "تتبع سريع محليًا فقط بدون تسجيل",
                             isGranted = hasCameraPermission,
                             onGrant = onRequestCameraPermission,
                             testTag = "grant_camera_button"
@@ -200,7 +199,46 @@ fun EyeControlScreen(
                 }
             }
 
-            // Live diagnostic card (helps calibrate & verify real left/right orientation)
+            // Gesture guide card — prominent & effortless Option 1
+            item {
+                SaydClayCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "حركات العين",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        GestureGuideRow(
+                            icon = Icons.Rounded.Favorite,
+                            iconTint = CrosshairOrange,
+                            title = "لايك",
+                            desc = "ارمش رمشتين متتاليتين بالعينين الاتنين"
+                        )
+                        GestureGuideRow(
+                            icon = Icons.Rounded.ArrowDownward,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            title = "الفيديو التالي",
+                            desc = "غمّض عينك اليسرى لحظة سريعة وافتحها"
+                        )
+                        GestureGuideRow(
+                            icon = Icons.Rounded.ArrowUpward,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = "الفيديو السابق",
+                            desc = "غمّض عينك اليمنى لحظة سريعة وافتحها"
+                        )
+                    }
+                }
+            }
+
+            // Live diagnostic card (shows real speed FPS + instant blink meters)
             item {
                 SaydClayCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -224,51 +262,69 @@ fun EyeControlScreen(
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                !eyeState.isRunning -> MaterialTheme.colorScheme.outline
-                                                eyeState.faceDetected -> VerifiedGreen
-                                                else -> CrosshairOrange
-                                            }
+                                if (eyeState.isRunning && eyeState.fps > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            text = "${eyeState.fps} إطار/ث • ${if (eyeState.usingGpu) "سريع" else "عادي"}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
-                                )
-                                Text(
-                                    text = when {
-                                        !eyeState.isRunning -> "متوقف"
-                                        eyeState.faceDetected -> "الوجه ظاهر"
-                                        else -> "الوجه غير ظاهر"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    !eyeState.isRunning -> MaterialTheme.colorScheme.outline
+                                                    eyeState.faceDetected -> VerifiedGreen
+                                                    else -> CrosshairOrange
+                                                }
+                                            )
+                                    )
+                                    Text(
+                                        text = when {
+                                            !eyeState.isRunning -> "متوقف"
+                                            eyeState.faceDetected -> "الوجه ظاهر"
+                                            else -> "غير ظاهر"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
 
-                        // Blink counter row
+                        // Double-blink counter row (2 dots!)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "الرمشات المتتالية",
+                                text = "رمشتين اللايك",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                repeat(3) { idx ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                repeat(2) { idx ->
                                     Box(
                                         modifier = Modifier
-                                            .size(14.dp)
+                                            .size(16.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                if (idx < eyeState.blinkCount) VerifiedGreen
+                                                if (idx < eyeState.blinkCount) CrosshairOrange
                                                 else MaterialTheme.colorScheme.surfaceContainerHigh
                                             )
                                     )
@@ -276,88 +332,17 @@ fun EyeControlScreen(
                             }
                         }
 
-                        // Left eye closure meter
                         EyeMeterRow(
-                            label = if (eyeState.leftEyeClosed) "عينك اليسرى: مقفولة" else "عينك اليسرى: مفتوحة",
+                            label = if (eyeState.leftEyeClosed) "عينك اليسرى: مقفولة (التالي)" else "عينك اليسرى: مفتوحة",
                             value = eyeState.leftBlinkScore,
                             accent = if (eyeState.leftEyeClosed) VerifiedGreen else MaterialTheme.colorScheme.primary
                         )
 
-                        // Right eye closure meter
                         EyeMeterRow(
-                            label = if (eyeState.rightEyeClosed) "عينك اليمنى: مقفولة" else "عينك اليمنى: مفتوحة",
+                            label = if (eyeState.rightEyeClosed) "عينك اليمنى: مقفولة (السابق)" else "عينك اليمنى: مفتوحة",
                             value = eyeState.rightBlinkScore,
-                            accent = MaterialTheme.colorScheme.secondary
+                            accent = if (eyeState.rightEyeClosed) VerifiedGreen else MaterialTheme.colorScheme.secondary
                         )
-
-                        // Gaze direction row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "اتجاه عينك اليمنى",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = when (eyeState.rightGaze) {
-                                    EyeGazeDirection.DOWN, EyeGazeDirection.UP -> VerifiedGreen.copy(alpha = 0.16f)
-                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                            ) {
-                                Text(
-                                    text = eyeState.rightGaze.labelArabic,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = when (eyeState.rightGaze) {
-                                        EyeGazeDirection.DOWN, EyeGazeDirection.UP -> VerifiedGreen
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        // Gaze sensitivity meters
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "نظر لتحت",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                LinearProgressIndicator(
-                                    progress = { eyeState.rightDownScore.coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50)),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "نظر لفوق",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                LinearProgressIndicator(
-                                    progress = { eyeState.rightUpScore.coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50)),
-                                    color = CrosshairOrange,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                )
-                            }
-                        }
 
                         if (eyeState.lastActionLabel.isNotBlank()) {
                             Surface(
@@ -389,45 +374,6 @@ fun EyeControlScreen(
                 }
             }
 
-            // Gesture guide card
-            item {
-                SaydClayCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "حركات العين",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        GestureGuideRow(
-                            icon = Icons.Rounded.Favorite,
-                            iconTint = CrosshairOrange,
-                            title = "لايك",
-                            desc = "ارمش ٣ مرات متتالية بالعينين الاتنين"
-                        )
-                        GestureGuideRow(
-                            icon = Icons.Rounded.ArrowDownward,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            title = "الفيديو التالي",
-                            desc = "غمّض عينك اليسرى الحقيقية وحرّك اليمنى لتحت"
-                        )
-                        GestureGuideRow(
-                            icon = Icons.Rounded.ArrowUpward,
-                            iconTint = MaterialTheme.colorScheme.secondary,
-                            title = "الفيديو السابق",
-                            desc = "غمّض عينك اليسرى الحقيقية وحرّك اليمنى لفوق بقوة"
-                        )
-                    }
-                }
-            }
-
             // Calibration & tuning card
             item {
                 SaydClayCard(
@@ -441,7 +387,7 @@ fun EyeControlScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "الضبط والمعايرة",
+                            text = "الحساسية والمعايرة",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -477,6 +423,12 @@ fun EyeControlScreen(
                                 }
                             }
                         }
+
+                        Text(
+                            text = "سهل: أسرع استجابة — دقيق: يقلل الحركات بالغلط",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -533,7 +485,7 @@ fun EyeControlScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "تقدر تشغّل وتقفل التحكم بالعين مباشرة من القائمة عند الضغط المطوّل على الزرار العائم. كل التحليل بيتم على جهازك بدون رفع أو تسجيل أي فيديو، والدقة أفضل مع إضاءة واضحة، وتشغيل الكاميرا يستهلك بطارية أسرع.",
+                            text = "تقدر تشغّل وتقفل التحكم بالعين من قائمة الزرار العائم في أي وقت. مش لازم تبص لعدسة الكاميرا مباشرة، بس لازم وشك يكون ظاهر قدامها في إضاءة واضحة، وتشغيل الكاميرا يستهلك بطارية أسرع.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -91,8 +91,8 @@
     <string name="cd_delete_hunt">حذف الصيدة</string>
 
     <!-- Eye Control -->
-    <string name="accessibility_eye_control_summary">تنفيذ التمرير واللايك بالعين فقط داخل التطبيقات</string>
-    <string name="accessibility_eye_control_desc">تُستخدم خدمة إمكانية الوصول في SAYD لتنفيذ حركات التمرير لأعلى ولأسفل والنقر المزدوج (لايك) عند تفعيل ميزة التحكم بالعين فقط. لا يقرأ التطبيق أي محتوى من الشاشة ولا يرسل أي بيانات كاميرا لأي خادم.</string>
+    <string name="accessibility_eye_control_summary">التمرير واللايك بالعين وتبديل جودة يوتيوب</string>
+    <string name="accessibility_eye_control_desc">تُستخدم خدمة إمكانية الوصول لتنفيذ التمرير واللايك بالعين فوق التطبيقات، ولقراءة أزرار قائمة الجودة داخل تطبيق يوتيوب فقط لحظة الرمش ٣ مرات لتبديل الدقة. لا يقرأ التطبيق أي رسائل أو محتوى من التطبيقات الأخرى ولا يرفع أي بيانات كاميرا.</string>
     <string name="notif_channel_eye_name">خدمة التحكم بالعين</string>
     <string name="notif_channel_eye_desc">إشعار تشغيل الكاميرا الأمامية محليًا لتتبع حركة العين والرمش بدون تسجيل أو رفع فيديو.</string>
 </resources>

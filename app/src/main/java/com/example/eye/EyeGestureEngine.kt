@@ -3,8 +3,6 @@ package com.example.eye
 data class EyeFrameSample(
     val leftBlink: Float,
     val rightBlink: Float,
-    val rightLookDown: Float,
-    val rightLookUp: Float,
     val timestampMs: Long
 )
 
@@ -12,146 +10,170 @@ data class EyeEngineOutput(
     val action: EyeAction? = null,
     val leftEyeClosed: Boolean = false,
     val rightEyeClosed: Boolean = false,
-    val rightGaze: EyeGazeDirection = EyeGazeDirection.CENTER,
     val blinkCount: Int = 0
 )
 
 /**
- * Pure Kotlin state machine converting MediaPipe ARKit face blendshapes into deliberate,
- * low-false-positive eye controls:
+ * Fast, forgiving, low-effort eye control state machine:
  *
- * - 3 consecutive both-eye blinks -> LIKE_DOUBLE_TAP
- * - User's REAL LEFT eye closed + RIGHT eye looking DOWN (held briefly) -> NEXT_VIDEO
- * - User's REAL LEFT eye closed + RIGHT eye looking strongly UP (held briefly) -> PREVIOUS_VIDEO
+ * - Outside YouTube:
+ *     - 2 consecutive both-eye blinks -> LIKE_DOUBLE_TAP (fires immediately)
+ *     - Quick left-eye wink -> NEXT_VIDEO (swipe up)
+ *     - Quick right-eye wink -> PREVIOUS_VIDEO (swipe down)
  *
- * Accounts for two key real-world eye kinematics facts:
- * 1. Resting gaze angle differs per phone-holding angle, so we maintain a slow adaptive baseline.
- * 2. Looking downward naturally lowers the upper eyelid and raises MediaPipe's eyeBlinkRight score,
- *    so downward-gaze winks permit a higher right-eye blink score as long as the left eye is clearly
- *    more closed than the right eye.
+ * - Inside YouTube (tripleBlinkEnabled = true):
+ *     - 2 consecutive both-eye blinks (pause without 3rd) -> LIKE_DOUBLE_TAP
+ *     - 3 consecutive both-eye blinks -> YOUTUBE_TOGGLE_QUALITY (144p <-> 720p/480p)
+ *     - Quick left/right winks still scroll videos cleanly
  */
 class EyeGestureEngine {
 
     private var sensitivity: EyeSensitivity = EyeSensitivity.BALANCED
     private var swapEyes: Boolean = false
+    private var tripleBlinkEnabled: Boolean = false
 
-    // Adaptive resting gaze baseline (updated gently when both eyes are relaxed & open)
-    private var baselineDown: Float = 0.08f
-    private var baselineUp: Float = 0.05f
-    private var baselineInitialized: Boolean = false
-
-    // Both-eye blink state (-1L sentinel so timestampMs = 0L works reliably in tests)
+    // Both-eye multi-blink tracking
     private var bothClosedStartMs: Long = NO_TIME
     private var isBothClosed: Boolean = false
     private var blinkCount: Int = 0
     private var lastBlinkCompletedMs: Long = NO_TIME
+    private var pendingLikeAtMs: Long = NO_TIME
 
-    // Wink + gaze state
-    private var downHoldStartMs: Long = NO_TIME
-    private var upHoldStartMs: Long = NO_TIME
-    private var scrollArmedNeedsOpen: Boolean = false
+    // Single-eye wink tracking (supports hold-trigger AND crisp release-trigger)
+    private var leftWinkStartMs: Long = NO_TIME
+    private var leftWinkLastActiveMs: Long = NO_TIME
+    private var leftWinkPeakAdvantage: Float = 0f
+    private var leftWinkPeakScore: Float = 0f
+    private var leftNeedsOpen: Boolean = false
 
-    // Global cooldown after triggering any action
+    private var rightWinkStartMs: Long = NO_TIME
+    private var rightWinkLastActiveMs: Long = NO_TIME
+    private var rightWinkPeakAdvantage: Float = 0f
+    private var rightWinkPeakScore: Float = 0f
+    private var rightNeedsOpen: Boolean = false
+
+    // Cooldowns to prevent accidental double-triggers while keeping scrolling snappy
     private var cooldownUntilMs: Long = NO_TIME
 
-    fun configure(sensitivity: EyeSensitivity, swapEyes: Boolean) {
+    fun configure(
+        sensitivity: EyeSensitivity,
+        swapEyes: Boolean,
+        tripleBlinkEnabled: Boolean = this.tripleBlinkEnabled
+    ) {
         this.sensitivity = sensitivity
         this.swapEyes = swapEyes
+        if (this.tripleBlinkEnabled && !tripleBlinkEnabled) {
+            pendingLikeAtMs = NO_TIME
+        }
+        this.tripleBlinkEnabled = tripleBlinkEnabled
+    }
+
+    fun setTripleBlinkEnabled(enabled: Boolean) {
+        if (this.tripleBlinkEnabled && !enabled) {
+            pendingLikeAtMs = NO_TIME
+        }
+        this.tripleBlinkEnabled = enabled
     }
 
     fun reset() {
-        baselineDown = 0.08f
-        baselineUp = 0.05f
-        baselineInitialized = false
         bothClosedStartMs = NO_TIME
         isBothClosed = false
         blinkCount = 0
         lastBlinkCompletedMs = NO_TIME
-        downHoldStartMs = NO_TIME
-        upHoldStartMs = NO_TIME
-        scrollArmedNeedsOpen = false
+        pendingLikeAtMs = NO_TIME
+        resetLeftWink()
+        resetRightWink()
+        leftNeedsOpen = false
+        rightNeedsOpen = false
         cooldownUntilMs = NO_TIME
+    }
+
+    private fun resetLeftWink() {
+        leftWinkStartMs = NO_TIME
+        leftWinkLastActiveMs = NO_TIME
+        leftWinkPeakAdvantage = 0f
+        leftWinkPeakScore = 0f
+    }
+
+    private fun resetRightWink() {
+        rightWinkStartMs = NO_TIME
+        rightWinkLastActiveMs = NO_TIME
+        rightWinkPeakAdvantage = 0f
+        rightWinkPeakScore = 0f
     }
 
     fun process(sample: EyeFrameSample): EyeEngineOutput {
         val now = sample.timestampMs
-        val leftBlink = if (swapEyes) sample.rightBlink else sample.leftBlink
-        val rightBlink = if (swapEyes) sample.leftBlink else sample.rightBlink
-        val rightDown = sample.rightLookDown.coerceIn(0f, 1f)
-        val rightUp = sample.rightLookUp.coerceIn(0f, 1f)
+        val leftBlink = (if (swapEyes) sample.rightBlink else sample.leftBlink).coerceIn(0f, 1f)
+        val rightBlink = (if (swapEyes) sample.leftBlink else sample.rightBlink).coerceIn(0f, 1f)
 
-        val thresholds = thresholdsFor(sensitivity)
+        val t = thresholdsFor(sensitivity)
 
-        val leftClosed = leftBlink >= thresholds.winkCloseThreshold
-        val rightClosed = rightBlink >= thresholds.winkCloseThreshold
+        val leftClosed = leftBlink >= t.winkCloseThreshold
+        val rightClosed = rightBlink >= t.winkCloseThreshold
+        val bothOpenNow = leftBlink <= t.eyeOpenThreshold && rightBlink <= t.eyeOpenThreshold
         val bothClosedNow =
-            leftBlink >= thresholds.blinkCloseThreshold && rightBlink >= thresholds.blinkCloseThreshold
-        val bothOpenNow =
-            leftBlink <= thresholds.eyeOpenThreshold && rightBlink <= thresholds.eyeOpenThreshold
+            leftBlink >= t.blinkCloseThreshold && rightBlink >= t.blinkCloseThreshold
+
+        val leftOpenedNow = leftBlink <= t.eyeOpenThreshold
+        val rightOpenedNow = rightBlink <= t.eyeOpenThreshold
+        if (leftOpenedNow) leftNeedsOpen = false
+        if (rightOpenedNow) rightNeedsOpen = false
+
+        // If user stopped at 2 blinks in YouTube (no 3rd blink started), fire Like cleanly
+        if (pendingLikeAtMs != NO_TIME && !bothClosedNow && !isBothClosed &&
+            now - pendingLikeAtMs >= DOUBLE_BLINK_GRACE_MS
+        ) {
+            pendingLikeAtMs = NO_TIME
+            blinkCount = 0
+            lastBlinkCompletedMs = NO_TIME
+            cooldownUntilMs = now + LIKE_COOLDOWN_MS
+            return EyeEngineOutput(
+                action = EyeAction.LIKE_DOUBLE_TAP,
+                leftEyeClosed = leftClosed,
+                rightEyeClosed = rightClosed,
+                blinkCount = 0
+            )
+        }
 
         // Expire stale blink sequence
-        if (blinkCount > 0 && lastBlinkCompletedMs != NO_TIME && now - lastBlinkCompletedMs > BLINK_MAX_GAP_MS) {
+        if (blinkCount > 0 && pendingLikeAtMs == NO_TIME &&
+            lastBlinkCompletedMs != NO_TIME && now - lastBlinkCompletedMs > BLINK_MAX_GAP_MS
+        ) {
             blinkCount = 0
-        }
-
-        // Update resting baseline ONLY when both eyes are open and looking near center
-        if (bothOpenNow && leftBlink < 0.25f && rightBlink < 0.25f && rightDown < 0.35f && rightUp < 0.28f) {
-            if (!baselineInitialized) {
-                baselineDown = rightDown.coerceIn(0f, 0.35f)
-                baselineUp = rightUp.coerceIn(0f, 0.22f)
-                baselineInitialized = true
-            } else {
-                val alpha = 0.04f
-                baselineDown = baselineDown * (1f - alpha) + rightDown.coerceIn(0f, 0.35f) * alpha
-                baselineUp = baselineUp * (1f - alpha) + rightUp.coerceIn(0f, 0.22f) * alpha
-            }
-        }
-
-        // Re-arm scroll once the user opens their left eye clearly
-        if (leftBlink <= thresholds.eyeOpenThreshold) {
-            scrollArmedNeedsOpen = false
-            downHoldStartMs = NO_TIME
-            upHoldStartMs = NO_TIME
-        }
-
-        val downDelta = (rightDown - baselineDown).coerceAtLeast(0f)
-        val upDelta = (rightUp - baselineUp).coerceAtLeast(0f)
-
-        // When looking downward, eyelid naturally droops and increases rightBlink;
-        // distinguish genuine downward gaze from both eyes shut via blink asymmetry.
-        val leftClearlyMoreClosed = (leftBlink - rightBlink) >= thresholds.winkAsymmetryMin
-        val rightEyeUsableForDown =
-            rightBlink <= thresholds.rightOpenMaxForDownGaze && (rightBlink <= thresholds.rightOpenMaxForWink || leftClearlyMoreClosed)
-        val rightEyeUsableForUp =
-            rightBlink <= thresholds.rightOpenMaxForWink
-
-        val currentGaze = when {
-            upDelta >= thresholds.upGazeThreshold && upDelta > downDelta && rightEyeUsableForUp ->
-                EyeGazeDirection.UP
-            downDelta >= thresholds.downGazeThreshold && downDelta > upDelta && rightEyeUsableForDown ->
-                EyeGazeDirection.DOWN
-            rightClosed && !leftClearlyMoreClosed ->
-                EyeGazeDirection.NONE
-            else ->
-                EyeGazeDirection.CENTER
+            lastBlinkCompletedMs = NO_TIME
         }
 
         if (cooldownUntilMs != NO_TIME && now < cooldownUntilMs) {
             isBothClosed = bothClosedNow
+            if (bothClosedNow) bothClosedStartMs = NO_TIME
+            resetLeftWink()
+            resetRightWink()
             return EyeEngineOutput(
                 action = null,
                 leftEyeClosed = leftClosed,
                 rightEyeClosed = rightClosed,
-                rightGaze = currentGaze,
                 blinkCount = blinkCount
             )
         }
 
-        // 1. Check 3 consecutive BOTH-eye blinks -> LIKE (Double Tap)
+        val leftAdvantage = leftBlink - rightBlink
+        val rightAdvantage = rightBlink - leftBlink
+
+        val isLeftWinkNow = leftClosed &&
+            rightBlink <= t.otherEyeOpenMax &&
+            leftAdvantage >= t.winkAsymmetryMin
+
+        val isRightWinkNow = rightClosed &&
+            leftBlink <= t.otherEyeOpenMax &&
+            rightAdvantage >= t.winkAsymmetryMin
+
         var firedAction: EyeAction? = null
-        if (bothClosedNow && !leftClearlyMoreClosed) {
-            downHoldStartMs = NO_TIME
-            upHoldStartMs = NO_TIME
+
+        // 1. Track BOTH-eye blinks (2 = Like, 3 inside YouTube = Toggle Quality)
+        if (bothClosedNow && !isLeftWinkNow && !isRightWinkNow) {
+            resetLeftWink()
+            resetRightWink()
             if (!isBothClosed) {
                 isBothClosed = true
                 bothClosedStartMs = now
@@ -160,18 +182,32 @@ class EyeGestureEngine {
             val closedDuration = if (bothClosedStartMs != NO_TIME) now - bothClosedStartMs else 0L
             isBothClosed = false
             bothClosedStartMs = NO_TIME
+            resetLeftWink()
+            resetRightWink()
+
             if (closedDuration in BLINK_MIN_DURATION_MS..BLINK_MAX_DURATION_MS) {
-                if (lastBlinkCompletedMs != NO_TIME && now - lastBlinkCompletedMs <= BLINK_MAX_GAP_MS) {
-                    blinkCount++
-                } else {
-                    blinkCount = 1
-                }
+                val withinGap = lastBlinkCompletedMs != NO_TIME && now - lastBlinkCompletedMs <= BLINK_MAX_GAP_MS
+                blinkCount = if (withinGap) blinkCount + 1 else 1
                 lastBlinkCompletedMs = now
-                if (blinkCount >= 3) {
-                    firedAction = EyeAction.LIKE_DOUBLE_TAP
-                    blinkCount = 0
-                    lastBlinkCompletedMs = NO_TIME
-                    cooldownUntilMs = now + LIKE_COOLDOWN_MS
+
+                if (!tripleBlinkEnabled) {
+                    if (blinkCount >= 2) {
+                        firedAction = EyeAction.LIKE_DOUBLE_TAP
+                        clearBlinkSequence()
+                        cooldownUntilMs = now + LIKE_COOLDOWN_MS
+                    }
+                } else {
+                    when {
+                        blinkCount >= 3 -> {
+                            firedAction = EyeAction.YOUTUBE_TOGGLE_QUALITY
+                            clearBlinkSequence()
+                            cooldownUntilMs = now + YOUTUBE_QUALITY_COOLDOWN_MS
+                        }
+                        blinkCount == 2 -> {
+                            // Hold briefly to see if a 3rd blink arrives for YouTube quality toggle
+                            pendingLikeAtMs = now
+                        }
+                    }
                 }
             }
         } else if (!bothClosedNow && bothClosedStartMs != NO_TIME && now - bothClosedStartMs > BLINK_MAX_DURATION_MS) {
@@ -179,122 +215,151 @@ class EyeGestureEngine {
             bothClosedStartMs = NO_TIME
         }
 
-        // 2. Check deliberate LEFT-eye wink + RIGHT-eye vertical gaze (if no like just fired)
-        val isLeftWinkActiveForDown = leftClosed && rightEyeUsableForDown && leftClearlyMoreClosed
-        val isLeftWinkActiveForUp = leftClosed && rightEyeUsableForUp && leftClearlyMoreClosed
-        val isAnyLeftWinkActive = isLeftWinkActiveForDown || isLeftWinkActiveForUp
-
-        if (firedAction == null && isAnyLeftWinkActive && !scrollArmedNeedsOpen) {
-            // Cancel partial blink count so winks never confuse the 3-blink like trigger
-            blinkCount = 0
-            lastBlinkCompletedMs = NO_TIME
-
-            when (currentGaze) {
-                EyeGazeDirection.DOWN -> if (isLeftWinkActiveForDown) {
-                    upHoldStartMs = NO_TIME
-                    if (downHoldStartMs == NO_TIME) {
-                        downHoldStartMs = now
-                    } else if (now - downHoldStartMs >= thresholds.downHoldMs) {
-                        firedAction = EyeAction.NEXT_VIDEO
-                        scrollArmedNeedsOpen = true
-                        downHoldStartMs = NO_TIME
-                        cooldownUntilMs = now + SCROLL_COOLDOWN_MS
-                    }
-                } else {
-                    downHoldStartMs = NO_TIME
+        // 2. Track quick single-eye winks (fire on hold OR crisp asymmetric release)
+        if (firedAction == null && !isBothClosed && pendingLikeAtMs == NO_TIME) {
+            if (isLeftWinkNow && !leftNeedsOpen) {
+                resetRightWink()
+                if (leftWinkStartMs == NO_TIME) {
+                    leftWinkStartMs = now
                 }
+                leftWinkLastActiveMs = now
+                if (leftAdvantage > leftWinkPeakAdvantage) leftWinkPeakAdvantage = leftAdvantage
+                if (leftBlink > leftWinkPeakScore) leftWinkPeakScore = leftBlink
 
-                EyeGazeDirection.UP -> if (isLeftWinkActiveForUp) {
-                    downHoldStartMs = NO_TIME
-                    if (upHoldStartMs == NO_TIME) {
-                        upHoldStartMs = now
-                    } else if (now - upHoldStartMs >= thresholds.upHoldMs) {
-                        firedAction = EyeAction.PREVIOUS_VIDEO
-                        scrollArmedNeedsOpen = true
-                        upHoldStartMs = NO_TIME
-                        cooldownUntilMs = now + SCROLL_COOLDOWN_MS
-                    }
-                } else {
-                    upHoldStartMs = NO_TIME
+                if (now - leftWinkStartMs >= t.winkHoldMs) {
+                    firedAction = EyeAction.NEXT_VIDEO
+                    leftNeedsOpen = true
+                    resetLeftWink()
+                    clearBlinkSequence()
+                    cooldownUntilMs = now + SCROLL_COOLDOWN_MS
                 }
+            } else if (leftWinkStartMs != NO_TIME) {
+                val heldMs = leftWinkLastActiveMs - leftWinkStartMs
+                val totalSpanMs = now - leftWinkStartMs
+                val crispReleaseWink = leftOpenedNow &&
+                    rightOpenedNow &&
+                    totalSpanMs in MIN_RELEASE_SPAN_MS..WINK_MAX_RELEASE_MS &&
+                    (heldMs >= t.winkReleaseMinHoldMs || leftWinkPeakScore >= t.strongSingleFrameThreshold) &&
+                    leftWinkPeakAdvantage >= t.winkAsymmetryMin
 
-                else -> {
-                    downHoldStartMs = NO_TIME
-                    upHoldStartMs = NO_TIME
+                if (crispReleaseWink && !leftNeedsOpen) {
+                    firedAction = EyeAction.NEXT_VIDEO
+                    resetLeftWink()
+                    clearBlinkSequence()
+                    cooldownUntilMs = now + SCROLL_COOLDOWN_MS
+                } else {
+                    resetLeftWink()
                 }
             }
-        } else if (!isAnyLeftWinkActive) {
-            downHoldStartMs = NO_TIME
-            upHoldStartMs = NO_TIME
+
+            if (firedAction == null) {
+                if (isRightWinkNow && !rightNeedsOpen) {
+                    resetLeftWink()
+                    if (rightWinkStartMs == NO_TIME) {
+                        rightWinkStartMs = now
+                    }
+                    rightWinkLastActiveMs = now
+                    if (rightAdvantage > rightWinkPeakAdvantage) rightWinkPeakAdvantage = rightAdvantage
+                    if (rightBlink > rightWinkPeakScore) rightWinkPeakScore = rightBlink
+
+                    if (now - rightWinkStartMs >= t.winkHoldMs) {
+                        firedAction = EyeAction.PREVIOUS_VIDEO
+                        rightNeedsOpen = true
+                        resetRightWink()
+                        clearBlinkSequence()
+                        cooldownUntilMs = now + SCROLL_COOLDOWN_MS
+                    }
+                } else if (rightWinkStartMs != NO_TIME) {
+                    val heldMs = rightWinkLastActiveMs - rightWinkStartMs
+                    val totalSpanMs = now - rightWinkStartMs
+                    val crispReleaseWink = rightOpenedNow &&
+                        leftOpenedNow &&
+                        totalSpanMs in MIN_RELEASE_SPAN_MS..WINK_MAX_RELEASE_MS &&
+                        (heldMs >= t.winkReleaseMinHoldMs || rightWinkPeakScore >= t.strongSingleFrameThreshold) &&
+                        rightWinkPeakAdvantage >= t.winkAsymmetryMin
+
+                    if (crispReleaseWink && !rightNeedsOpen) {
+                        firedAction = EyeAction.PREVIOUS_VIDEO
+                        resetRightWink()
+                        clearBlinkSequence()
+                        cooldownUntilMs = now + SCROLL_COOLDOWN_MS
+                    } else {
+                        resetRightWink()
+                    }
+                }
+            }
         }
 
         return EyeEngineOutput(
             action = firedAction,
             leftEyeClosed = leftClosed,
             rightEyeClosed = rightClosed,
-            rightGaze = currentGaze,
             blinkCount = blinkCount
         )
+    }
+
+    private fun clearBlinkSequence() {
+        blinkCount = 0
+        lastBlinkCompletedMs = NO_TIME
+        pendingLikeAtMs = NO_TIME
+        isBothClosed = false
+        bothClosedStartMs = NO_TIME
     }
 
     private data class Thresholds(
         val blinkCloseThreshold: Float,
         val winkCloseThreshold: Float,
         val eyeOpenThreshold: Float,
-        val rightOpenMaxForWink: Float,
-        val rightOpenMaxForDownGaze: Float,
+        val otherEyeOpenMax: Float,
         val winkAsymmetryMin: Float,
-        val downGazeThreshold: Float,
-        val upGazeThreshold: Float,
-        val downHoldMs: Long,
-        val upHoldMs: Long
+        val winkHoldMs: Long,
+        val winkReleaseMinHoldMs: Long,
+        val strongSingleFrameThreshold: Float
     )
 
     private fun thresholdsFor(level: EyeSensitivity): Thresholds = when (level) {
         EyeSensitivity.STRICT -> Thresholds(
-            blinkCloseThreshold = 0.56f,
-            winkCloseThreshold = 0.62f,
-            eyeOpenThreshold = 0.25f,
-            rightOpenMaxForWink = 0.30f,
-            rightOpenMaxForDownGaze = 0.54f,
-            winkAsymmetryMin = 0.22f,
-            downGazeThreshold = 0.32f,
-            upGazeThreshold = 0.42f,
-            downHoldMs = 210L,
-            upHoldMs = 240L
+            blinkCloseThreshold = 0.52f,
+            winkCloseThreshold = 0.58f,
+            eyeOpenThreshold = 0.30f,
+            otherEyeOpenMax = 0.28f,
+            winkAsymmetryMin = 0.28f,
+            winkHoldMs = 190L,
+            winkReleaseMinHoldMs = 95L,
+            strongSingleFrameThreshold = 0.80f
         )
         EyeSensitivity.BALANCED -> Thresholds(
-            blinkCloseThreshold = 0.48f,
-            winkCloseThreshold = 0.54f,
-            eyeOpenThreshold = 0.28f,
-            rightOpenMaxForWink = 0.36f,
-            rightOpenMaxForDownGaze = 0.60f,
-            winkAsymmetryMin = 0.18f,
-            downGazeThreshold = 0.24f,
-            upGazeThreshold = 0.34f,
-            downHoldMs = 155L,
-            upHoldMs = 185L
+            blinkCloseThreshold = 0.44f,
+            winkCloseThreshold = 0.48f,
+            eyeOpenThreshold = 0.32f,
+            otherEyeOpenMax = 0.36f,
+            winkAsymmetryMin = 0.22f,
+            winkHoldMs = 125L,
+            winkReleaseMinHoldMs = 50L,
+            strongSingleFrameThreshold = 0.70f
         )
         EyeSensitivity.EASY -> Thresholds(
             blinkCloseThreshold = 0.40f,
-            winkCloseThreshold = 0.46f,
+            winkCloseThreshold = 0.42f,
             eyeOpenThreshold = 0.32f,
-            rightOpenMaxForWink = 0.42f,
-            rightOpenMaxForDownGaze = 0.64f,
-            winkAsymmetryMin = 0.14f,
-            downGazeThreshold = 0.19f,
-            upGazeThreshold = 0.27f,
-            downHoldMs = 115L,
-            upHoldMs = 145L
+            otherEyeOpenMax = 0.40f,
+            winkAsymmetryMin = 0.18f,
+            winkHoldMs = 90L,
+            winkReleaseMinHoldMs = 35L,
+            strongSingleFrameThreshold = 0.62f
         )
     }
 
     companion object {
         private const val NO_TIME = -1L
-        private const val BLINK_MIN_DURATION_MS = 45L
+        private const val BLINK_MIN_DURATION_MS = 35L
         private const val BLINK_MAX_DURATION_MS = 520L
-        private const val BLINK_MAX_GAP_MS = 1050L
-        private const val SCROLL_COOLDOWN_MS = 1150L
-        private const val LIKE_COOLDOWN_MS = 1450L
+        private const val BLINK_MAX_GAP_MS = 950L
+        private const val DOUBLE_BLINK_GRACE_MS = 550L
+        private const val MIN_RELEASE_SPAN_MS = 35L
+        private const val WINK_MAX_RELEASE_MS = 520L
+        private const val SCROLL_COOLDOWN_MS = 720L
+        private const val LIKE_COOLDOWN_MS = 980L
+        private const val YOUTUBE_QUALITY_COOLDOWN_MS = 2200L
     }
 }

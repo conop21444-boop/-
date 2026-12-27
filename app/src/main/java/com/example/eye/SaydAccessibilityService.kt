@@ -15,15 +15,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val TAG = "SaydAccessibility"
 
 /**
- * Real Android AccessibilityService used strictly to dispatch swipe-up (next video),
- * swipe-down (previous video), and center double-tap (like) gestures when the user
- * enables Eye Control. Does NOT read screen text or inspect app contents.
+ * Real Android AccessibilityService used to:
+ *  - Dispatch swipe-up (next video), swipe-down (previous video), and center double-tap (like).
+ *  - Track whether YouTube is the active foreground app (package name only) so 3-blink
+ *    resolution toggling only activates inside YouTube.
+ *  - Automate YouTube's quality menu (144p <-> 720p/480p) strictly on explicit 3-blink demand.
+ *
+ * Never reads messages, passwords, or content from any other app.
  */
 class SaydAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gestureInFlight = AtomicBoolean(false)
     private val resetFlightRunnable = Runnable { gestureInFlight.set(false) }
+    private var youtubeQualityController: YouTubeQualityController? = null
 
     companion object {
         @Volatile
@@ -36,12 +41,24 @@ class SaydAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        youtubeQualityController = YouTubeQualityController(this, mainHandler)
         EyeControlStateBus.setAccessibilityEnabled(true)
+        EyeControlStateBus.setYouTubeForeground(isYouTubeActiveNow())
         Log.d(TAG, "Accessibility service connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Deliberately unused: we never read screen content or user messages.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            if (!pkg.isNullOrBlank() && pkg != packageName) {
+                EyeControlStateBus.setYouTubeForeground(pkg == YOUTUBE_PACKAGE)
+            }
+        }
+    }
+
+    fun isYouTubeActiveNow(): Boolean {
+        val pkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        return pkg == YOUTUBE_PACKAGE
     }
 
     override fun onInterrupt() {
@@ -51,25 +68,47 @@ class SaydAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         mainHandler.removeCallbacksAndMessages(null)
         gestureInFlight.set(false)
+        youtubeQualityController = null
         instance = null
         EyeControlStateBus.setAccessibilityEnabled(false)
+        EyeControlStateBus.setYouTubeForeground(false)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
         gestureInFlight.set(false)
+        youtubeQualityController = null
         instance = null
         EyeControlStateBus.setAccessibilityEnabled(false)
+        EyeControlStateBus.setYouTubeForeground(false)
         super.onDestroy()
     }
 
+    fun toggleYouTubeQuality(
+        preferredHighQuality: Int,
+        onStatus: (message: String, isError: Boolean, completedLow: Boolean?) -> Unit
+    ): Boolean {
+        val controller = youtubeQualityController ?: YouTubeQualityController(this, mainHandler).also {
+            youtubeQualityController = it
+        }
+        val (width, height) = screenSize()
+        return controller.toggleQuality(
+            preferredHighQuality = preferredHighQuality,
+            screenWidth = width,
+            screenHeight = height,
+            onStatus = onStatus
+        )
+    }
+
     fun performAction(action: EyeAction): Boolean {
+        if (action == EyeAction.YOUTUBE_TOGGLE_QUALITY) {
+            return false // Handled via toggleYouTubeQuality(...) for live status callbacks
+        }
         if (!gestureInFlight.compareAndSet(false, true)) {
             Log.d(TAG, "Skipping overlapping gesture: $action")
             return false
         }
-        // Safety net in case system never calls GestureResultCallback
         mainHandler.removeCallbacks(resetFlightRunnable)
         mainHandler.postDelayed(resetFlightRunnable, 750L)
 
@@ -77,6 +116,7 @@ class SaydAccessibilityService : AccessibilityService() {
             EyeAction.NEXT_VIDEO -> swipeVertical(startFraction = 0.76f, endFraction = 0.20f, durationMs = 240L)
             EyeAction.PREVIOUS_VIDEO -> swipeVertical(startFraction = 0.24f, endFraction = 0.78f, durationMs = 260L)
             EyeAction.LIKE_DOUBLE_TAP -> performCenterDoubleTap()
+            EyeAction.YOUTUBE_TOGGLE_QUALITY -> false
         }
         if (!dispatched) {
             mainHandler.removeCallbacks(resetFlightRunnable)

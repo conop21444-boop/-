@@ -22,7 +22,8 @@ data class SaydSettings(
     val headsUpForHigh: Boolean = true,
     val themeMode: String = "system",
     val eyeSensitivity: String = "BALANCED",
-    val eyeSwapEyes: Boolean = false
+    val eyeSwapEyes: Boolean = false,
+    val eyeYoutubeHighQuality: Int = 720
 )
 
 class SettingsRepository(private val context: Context) {
@@ -36,6 +37,7 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val EYE_SENSITIVITY = stringPreferencesKey("eye_sensitivity")
         val EYE_SWAP_EYES = booleanPreferencesKey("eye_swap_eyes")
+        val EYE_YOUTUBE_HIGH_QUALITY = intPreferencesKey("eye_youtube_high_quality")
     }
 
     val settings: Flow<SaydSettings> = context.saydDataStore.data.map { prefs ->
@@ -47,7 +49,8 @@ class SettingsRepository(private val context: Context) {
             headsUpForHigh = prefs[Keys.HEADS_UP_FOR_HIGH] ?: true,
             themeMode = prefs[Keys.THEME_MODE] ?: "system",
             eyeSensitivity = prefs[Keys.EYE_SENSITIVITY] ?: "BALANCED",
-            eyeSwapEyes = prefs[Keys.EYE_SWAP_EYES] ?: false
+            eyeSwapEyes = prefs[Keys.EYE_SWAP_EYES] ?: false,
+            eyeYoutubeHighQuality = if ((prefs[Keys.EYE_YOUTUBE_HIGH_QUALITY] ?: 720) == 480) 480 else 720
         )
     }
 
@@ -81,5 +84,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setEyeSwapEyes(swap: Boolean) {
         context.saydDataStore.edit { it[Keys.EYE_SWAP_EYES] = swap }
+    }
+
+    suspend fun setEyeYoutubeHighQuality(quality: Int) {
+        val safe = if (quality == 480) 480 else 720
+        context.saydDataStore.edit { it[Keys.EYE_YOUTUBE_HIGH_QUALITY] = safe }
     }
 }
