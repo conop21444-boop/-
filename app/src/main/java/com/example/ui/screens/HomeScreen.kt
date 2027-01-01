@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -114,9 +113,7 @@ fun HomeScreen(
     onSpeakText: (String) -> Unit,
     onDismissFullAnswer: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenUpgrade: () -> Unit,
-    isPro: Boolean = false
+    onOpenSettings: () -> Unit
 ) {
     var textCommand by remember { mutableStateOf("") }
     var showPermissionsSheet by remember { mutableStateOf(false) }
@@ -231,35 +228,6 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Compact Upgrade pill
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (isPro) VerifiedGreen.copy(alpha = 0.14f) else TrailSandGold.copy(alpha = 0.20f),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onOpenUpgrade)
-                            .testTag("open_upgrade_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WorkspacePremium,
-                                contentDescription = "ترقية",
-                                tint = if (isPro) VerifiedGreen else TrailSandGold,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = if (isPro) "برو" else "ترقية",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (isPro) VerifiedGreen else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
                     // Compact Floating Orb toggle pill right in the header
                     Surface(
                         shape = RoundedCornerShape(50),

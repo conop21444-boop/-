@@ -59,15 +59,9 @@ jobs:
             echo "::error::app/google-services.json is invalid or missing package com.aistudio.etkalemarabi.kmvxqr."
             exit 1
           fi
-          if ! python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(o.get("client_type")==3 for c in d.get("client",[]) if c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for o in c.get("oauth_client",[]))'; then
-            echo "::warning::app/google-services.json is missing OAuth web client (client_type 3); Google Sign-In will require the latest app/google-services.json."
-          fi
           if [ ! -s "app/src/main/res/values/firebase_applet_config.xml" ] || ! grep -q "recaptcha_site_key" "app/src/main/res/values/firebase_applet_config.xml"; then
             echo "::error::Missing recaptcha_site_key in app/src/main/res/values/firebase_applet_config.xml!"
             exit 1
-          fi
-          if ! grep -q "firestore_database_id" "app/src/main/res/values/firebase_applet_config.xml"; then
-            echo "::warning::firebase_applet_config.xml is missing firestore_database_id; update it from the latest project files for cloud sync."
           fi
           if [ -f "gradlew" ]; then
             sed -i 's/\r$//' gradlew
@@ -110,7 +104,7 @@ jobs:
             elif [ -f debug.keystore.base64 ] && tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
               echo "Decoded debug.keystore from debug.keystore.base64"
             else
-              echo "::warning::Neither DEBUG_KEYSTORE_BASE64 secret nor debug.keystore.base64 found! Android will require uninstalling the old APK before installing this one, and Google Sign-In will fail unless the matching SHA-1 is registered."
+              echo "::warning::Neither DEBUG_KEYSTORE_BASE64 secret nor debug.keystore.base64 found! Android will require uninstalling the old APK before installing this one."
               rm -f debug.keystore
               keytool -genkeypair -v \
                 -keystore debug.keystore \

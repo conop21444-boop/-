@@ -3,7 +3,6 @@ package com.example.voice
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import com.example.data.SaydCloudRepository
 import com.example.data.SettingsRepository
 import com.example.data.VoiceHistoryRepository
 import kotlinx.coroutines.CoroutineScope
@@ -26,7 +25,6 @@ object VoiceAgentRuntime {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val settingsRepository = SettingsRepository(appContext)
         val historyRepository = VoiceHistoryRepository(appContext)
-        val cloudRepository = SaydCloudRepository(appContext)
         val speechEngine = VoiceSpeechEngine(appContext)
         val naturalTts = GeminiNaturalTts(scope)
         @Volatile
@@ -43,11 +41,6 @@ object VoiceAgentRuntime {
             onStopSpeak = {
                 naturalTts.stop()
                 speechEngine.stopSpeaking()
-            },
-            onCommandSaved = { record ->
-                scope.launch(Dispatchers.IO) {
-                    cloudRepository.syncCommandRecord(record)
-                }
             }
         )
 
@@ -113,7 +106,6 @@ object VoiceAgentRuntime {
 
     fun settingsRepository(context: Context): SettingsRepository = ensure(context).settingsRepository
     fun historyRepository(context: Context): VoiceHistoryRepository = ensure(context).historyRepository
-    fun cloudRepository(context: Context): SaydCloudRepository = ensure(context).cloudRepository
 
     fun toggleListening(context: Context) {
         val rt = ensure(context)

@@ -5,7 +5,6 @@
     <string name="nav_agent">الوكيل</string>
     <string name="nav_history">السجل</string>
     <string name="nav_settings">الإعدادات</string>
-    <string name="nav_upgrade">ترقية</string>
 
     <!-- Notifications -->
     <string name="notif_channel_voice_name">خدمة الوكيل الصوتي</string>
