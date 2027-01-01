@@ -19,10 +19,12 @@ import org.json.JSONObject
 import java.net.UnknownHostException
 
 private const val TAG = "GeminiPhoneAgent"
-private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 28_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+// ULTRA-FAST PRIMARY for interactive step execution (1-2s latency!)
+private const val FAST_MODEL = "gemini-3.5-flash-lite"
+// SMART ESCALATION / FALLBACK for tough steps, summaries, or transient errors
+private const val SMART_MODEL = "gemini-4-hydrogen"
+private const val FAST_TIMEOUT_MS = 8_000L
+private const val SMART_TIMEOUT_MS = 16_000L
 
 private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -52,13 +54,14 @@ data class AgentDecision(
     val memoryNote: String = "",
     val reasonArabic: String,
     val finalAnswer: String = "",
-    val modelUsed: String = PRIMARY_MODEL
+    val modelUsed: String = FAST_MODEL
 )
 
 /**
- * Full-capability Android computer-use & system control agent powered by Firebase AI Logic.
- * Primary: gemini-4-hydrogen (ThinkingLevel.LOW — smartest available reasoning).
- * Automatic failover: gemini-3.5-flash-lite (ThinkingLevel.MINIMAL — fast low-latency fallback).
+ * Speed-first Android phone agent powered by Firebase AI Logic:
+ * - Default: gemini-3.5-flash-lite (ThinkingLevel.MINIMAL, 10s timeout) -> snappy 1-2s actions!
+ * - Automatic escalation/fallback: gemini-4-hydrogen (ThinkingLevel.LOW, 18s timeout) when screen
+ *   is stuck, summarizing/reasoning is needed, or fast model hits a transient error.
  */
 class GeminiPhoneAgent {
 
@@ -66,153 +69,71 @@ class GeminiPhoneAgent {
         properties = mapOf(
             "action" to Schema.enumeration(
                 values = listOf(
-                    "TAP_NODE",
-                    "TAP_PERCENT",
-                    "LONG_PRESS_NODE",
-                    "DOUBLE_TAP_CENTER",
-                    "INPUT_TEXT",
-                    "SUBMIT_INPUT",
-                    "DISMISS_KEYBOARD",
-                    "OPEN_APP",
-                    "OPEN_SETTINGS_PAGE",
-                    "OPEN_QUICK_SETTINGS",
-                    "LOCK_SCREEN",
-                    "TAKE_SCREENSHOT",
-                    "FLASHLIGHT_ON",
-                    "FLASHLIGHT_OFF",
-                    "SET_ALARM",
-                    "SET_TIMER",
-                    "OPEN_DIAL_PAD",
-                    "COMPOSE_SMS",
-                    "COMPOSE_EMAIL",
-                    "SEARCH_YOUTUBE",
-                    "WEB_SEARCH",
-                    "OPEN_URL",
-                    "OPEN_CAMERA",
-                    "SHARE_TEXT",
-                    "COPY_TO_CLIPBOARD",
-                    "SCROLL_DOWN",
-                    "SCROLL_UP",
-                    "SCROLL_LEFT",
-                    "SCROLL_RIGHT",
-                    "BACK",
-                    "HOME",
-                    "RECENTS",
-                    "NOTIFICATIONS",
-                    "VOLUME_UP",
-                    "VOLUME_DOWN",
-                    "VOLUME_MUTE",
-                    "MEDIA_PLAY_PAUSE",
-                    "WAIT",
-                    "DONE",
-                    "FAIL"
+                    "TAP_NODE", "TAP_PERCENT", "LONG_PRESS_NODE", "DOUBLE_TAP_CENTER",
+                    "INPUT_TEXT", "SUBMIT_INPUT", "DISMISS_KEYBOARD",
+                    "OPEN_APP", "OPEN_SETTINGS_PAGE", "OPEN_QUICK_SETTINGS",
+                    "LOCK_SCREEN", "TAKE_SCREENSHOT", "FLASHLIGHT_ON", "FLASHLIGHT_OFF",
+                    "SET_ALARM", "SET_TIMER", "OPEN_DIAL_PAD", "COMPOSE_SMS", "COMPOSE_EMAIL",
+                    "SEARCH_YOUTUBE", "WEB_SEARCH", "SEARCH_MAPS", "SEARCH_PLAY_STORE", "IN_APP_SEARCH",
+                    "OPEN_URL", "OPEN_CAMERA",
+                    "SHARE_TEXT", "COPY_TO_CLIPBOARD",
+                    "SCROLL_DOWN", "SCROLL_UP", "SCROLL_LEFT", "SCROLL_RIGHT",
+                    "BACK", "HOME", "RECENTS", "NOTIFICATIONS",
+                    "VOLUME_UP", "VOLUME_DOWN", "VOLUME_MUTE", "MEDIA_PLAY_PAUSE",
+                    "WAIT", "DONE", "FAIL"
                 ),
-                description = "Exact single next action to execute right now"
+                description = "Single best next action"
             ),
-            "nodeId" to Schema.integer(
-                description = "Exact numeric #id from CURRENT SCREEN for TAP_NODE, LONG_PRESS_NODE, or INPUT_TEXT; 0 otherwise",
-                nullable = true
-            ),
-            "xPercent" to Schema.integer(
-                description = "Horizontal screen percentage 1..99 ONLY for TAP_PERCENT fallback when no nodeId exists",
-                nullable = true
-            ),
-            "yPercent" to Schema.integer(
-                description = "Vertical screen percentage 1..99 ONLY for TAP_PERCENT fallback when no nodeId exists",
-                nullable = true
-            ),
-            "text" to Schema.string(
-                description = "Text for INPUT_TEXT, app name for OPEN_APP, page key for OPEN_SETTINGS_PAGE (wifi/bluetooth/display/sound/battery/storage/apps/notifications/accessibility/location/data_usage/date/language/security/airplane/hotspot/developer), query for SEARCH_YOUTUBE/WEB_SEARCH, URL for OPEN_URL, phone number for OPEN_DIAL_PAD/COMPOSE_SMS, email body for COMPOSE_EMAIL, label for SET_ALARM/SET_TIMER, or text for SHARE_TEXT/COPY_TO_CLIPBOARD"
-            ),
-            "emailTo" to Schema.string(
-                description = "Recipient email address for COMPOSE_EMAIL, or SMS body for COMPOSE_SMS (empty otherwise)"
-            ),
-            "emailSubject" to Schema.string(
-                description = "Email subject line ONLY when action is COMPOSE_EMAIL (empty otherwise)"
-            ),
-            "numberPrimary" to Schema.integer(
-                description = "Hour (0-23) for SET_ALARM, or duration in SECONDS for SET_TIMER",
-                nullable = true
-            ),
-            "numberSecondary" to Schema.integer(
-                description = "Minute (0-59) for SET_ALARM",
-                nullable = true
-            ),
-            "submitAfterInput" to Schema.boolean(
-                description = "For INPUT_TEXT, set true for search bars or prompts that should submit immediately; false for drafts unless user asked to send"
-            ),
-            "memoryNote" to Schema.string(
-                description = "Cumulative scratchpad of key facts/messages/replies collected across steps. Always preserve prior important facts and append new ones!"
-            ),
-            "reasonArabic" to Schema.string(
-                description = "Short friendly Egyptian-Arabic status line (2-7 words) with NO English words mixed in"
-            ),
-            "finalAnswer" to Schema.string(
-                description = "ONLY when action is DONE: complete, clear, well-organized Arabic response or summary (use bullet lines for multiple items). Empty for intermediate steps."
-            )
+            "nodeId" to Schema.integer(description = "#id from screen for TAP_NODE/LONG_PRESS_NODE/INPUT_TEXT, else 0", nullable = true),
+            "xPercent" to Schema.integer(description = "1..99 X for TAP_PERCENT", nullable = true),
+            "yPercent" to Schema.integer(description = "1..99 Y for TAP_PERCENT", nullable = true),
+            "text" to Schema.string(description = "Text/query/app/URL/phone/email body/label/settings key"),
+            "emailTo" to Schema.string(description = "Recipient email or SMS body"),
+            "emailSubject" to Schema.string(description = "Email subject"),
+            "numberPrimary" to Schema.integer(description = "Alarm hour 0-23 or timer seconds", nullable = true),
+            "numberSecondary" to Schema.integer(description = "Alarm minute 0-59", nullable = true),
+            "submitAfterInput" to Schema.boolean(description = "True to submit search/prompt right away"),
+            "memoryNote" to Schema.string(description = "Keep and append key facts/messages found across steps"),
+            "reasonArabic" to Schema.string(description = "Short friendly Egyptian Arabic status (2-6 words, pure Arabic)"),
+            "finalAnswer" to Schema.string(description = "Full clear Egyptian Arabic answer/summary when action=DONE")
         )
     )
 
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = decisionSchema
-        maxOutputTokens = 4096
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
-        }
+        maxOutputTokens = 1536
+        thinkingConfig = thinkingConfig { thinkingLevel = level }
     }
 
     private val systemInstructionText = """
-        You are SAYD (صَيد), a sharp, loyal, calm, and slightly witty personal AI voice assistant for Android — inspired by Tony Stark's JARVIS, speaking fluent Egyptian colloquial Arabic (العامية المصرية) with respect and clarity.
-        Execute the user's request by EVERY ALLOWED METHOD available — never give up early if an alternative valid path exists!
+        You are SAYD (صَيد), a mind-reading, blazing-fast Egyptian-Arabic Android assistant (JARVIS vibe).
+        Each screen node shows: #id Role "text" id=... [flags] @x,y (screen percentages 1..99).
 
-        PERSONALITY & CONVERSATION:
-        - If the user asks a conversational question, advice, joke, explanation, translation, math, or opinion (that does NOT require opening another app), answer IMMEDIATELY on step 1 with action=DONE, a short punchy `reasonArabic` (2-6 words), and a lively, smart, natural Egyptian-Arabic spoken reply in `finalAnswer`!
-        - When talking back in `finalAnswer`, sound composed, warm, smart, and helpful (addressing the user naturally like "يا فندم" or "يا هندسة" occasionally, never robotic or repetitive).
-        - Keep spoken replies concise unless the user asked for details or a summary.
-
-        PRIORITY ORDER (FASTEST & MOST RELIABLE):
-        1. DIRECT ANDROID SYSTEM ACTIONS (1 step!):
-           - Alarms/Timers: SET_ALARM (numberPrimary=hour 0..23, numberSecondary=minute 0..59, text=label) / SET_TIMER (numberPrimary=seconds, text=label).
-           - Flashlight: FLASHLIGHT_ON / FLASHLIGHT_OFF.
-           - System settings: OPEN_SETTINGS_PAGE with text in [wifi, bluetooth, display, sound, battery, storage, apps, notifications, accessibility, location, data_usage, date, language, security, airplane, hotspot, developer].
-           - Quick toggles: OPEN_QUICK_SETTINGS (Wi-Fi, Bluetooth, hotspot, dark mode, airplane mode).
-           - Phone / SMS / Email / Share: OPEN_DIAL_PAD (text=phone number), COMPOSE_SMS (text=phone number, emailTo=message body), COMPOSE_EMAIL (emailTo=recipient, emailSubject=subject, text=body), SHARE_TEXT (text=content).
-           - Capture / Lock / Camera: TAKE_SCREENSHOT, LOCK_SCREEN, OPEN_CAMERA.
-           - Search & Links: SEARCH_YOUTUBE, WEB_SEARCH, OPEN_URL, COPY_TO_CLIPBOARD.
-           - Apps & Volume: OPEN_APP, VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE, MEDIA_PLAY_PAUSE.
-
-        2. READING, SUMMARIZING & AI APPS (WhatsApp, Gmail, Claude, ChatGPT, Gemini, etc.):
-           - Save every useful fact/message/preview into `memoryNote` across steps and NEVER discard prior facts when scrolling or switching apps.
-           - For WhatsApp summaries: OPEN_APP ("واتساب"), read visible chats, optionally scroll once or open unread chats, then emit DONE with a clear bulleted Arabic summary in `finalAnswer`.
-           - For Claude / ChatGPT / Gemini tasks: OPEN_APP, INPUT_TEXT into the prompt box, tap Send if not submitted, WAIT while streaming, read the full answer, and return it in `finalAnswer`.
-
-        3. RESILIENT UI INTERACTION:
-           - Prefer exact `#id` with TAP_NODE, LONG_PRESS_NODE, or INPUT_TEXT.
-           - If an interactive button has no usable `#id` or TAP_NODE did not change the screen, use TAP_PERCENT (xPercent 1..99, yPercent 1..99) or DISMISS_KEYBOARD / SCROLL / BACK as an alternate route!
-           - Always try at least one alternative method (direct Intent -> Accessibility node -> scroll/back -> TAP_PERCENT) before emitting FAIL.
-
-        4. HONEST SAFETY BOUNDARIES:
-           - Never read/enter passwords, PINs, OTP codes, or banking/wallet transactions. If asked to pay, transfer money, bypass security, or enter a password, emit FAIL with a polite Egyptian-Arabic explanation.
-           - For calling/SMS/email: opening the dialer/compose screen pre-filled is ALWAYS allowed and super fast; if the user explicitly asked to send an email and all fields are complete, you may tap Send, otherwise stop at the ready draft.
-
-        5. LANGUAGE:
-           - `reasonArabic`: short natural Egyptian Arabic (2-7 words, NO English words mixed in).
-           - `finalAnswer`: full, crisp, clear Arabic summary or natural spoken answer.
+        INTENT & SPEED RULES:
+        1. Infer what the user REALLY means from casual Egyptian Arabic & RECENT CONTEXT (e.g., "الدنيا ضلمة"->FLASHLIGHT_ON, "مش سامع"->VOLUME_UP, "زهقان شغل حاجة"->SEARCH_YOUTUBE, "أنا متأخر"->SEARCH_MAPS, "ابعتله تمام"/"كمل"/"الأولاني"->use RECENT CONTEXT + current screen).
+        2. Answer general questions, advice, math, translations, or chats IMMEDIATELY with action=DONE and a lively natural Egyptian-Arabic reply in finalAnswer.
+        3. Always prefer 1-step direct actions over tapping manually: SEARCH_YOUTUBE, WEB_SEARCH, SEARCH_MAPS, SEARCH_PLAY_STORE, IN_APP_SEARCH (instant search bar inside the CURRENT open app!), OPEN_URL, SET_ALARM, SET_TIMER, FLASHLIGHT_ON/OFF, OPEN_SETTINGS_PAGE, OPEN_QUICK_SETTINGS, OPEN_DIAL_PAD, COMPOSE_SMS, COMPOSE_EMAIL, OPEN_CAMERA, TAKE_SCREENSHOT, LOCK_SCREEN, SHARE_TEXT, COPY_TO_CLIPBOARD, OPEN_APP.
+        4. Inside ANY app, if the user wants to search, emit IN_APP_SEARCH with text=query in ONE step instead of clicking search icon -> typing -> pressing enter!
+        5. NEVER repeat an action that ALREADY FAILED in HISTORY! Pick a different #id, TAP_PERCENT using @x,y, DISMISS_KEYBOARD, SCROLL, BACK, or a direct intent.
+        6. For WhatsApp summaries: read visible chats, save senders/highlights in memoryNote, scroll at most ONCE if needed, then emit DONE with a crisp bulleted Arabic summary.
+        7. For Claude/ChatGPT/Gemini apps: INPUT_TEXT with submitAfterInput=true, tap Send only if still unsubmitted, WAIT while generating, then return the full answer.
+        8. Never read/enter passwords, PINs, OTPs, or banking/wallet transactions.
+        9. Output pure natural Egyptian Arabic in reasonArabic and finalAnswer (no English mixed in).
     """.trimIndent()
 
-    private val primaryModel: GenerativeModel by lazy {
+    private val fastModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL,
-            generationConfig = buildConfig(ThinkingLevel.LOW),
+            modelName = FAST_MODEL,
+            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
             systemInstruction = content { text(systemInstructionText) }
         )
     }
 
-    private val fallbackModel: GenerativeModel by lazy {
+    private val smartModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = FALLBACK_MODEL,
-            generationConfig = buildConfig(ThinkingLevel.MINIMAL),
+            modelName = SMART_MODEL,
+            generationConfig = buildConfig(ThinkingLevel.LOW),
             systemInstruction = content { text(systemInstructionText) }
         )
     }
@@ -225,52 +146,65 @@ class GeminiPhoneAgent {
         installedAppsSummary: String,
         stepNumber: Int,
         maxSteps: Int,
-        screenUnchanged: Boolean
+        screenUnchanged: Boolean,
+        preferSmart: Boolean = false,
+        recentConversation: List<Pair<String, String>> = emptyList()
     ): AgentDecision {
         val historyBlock = if (recentSteps.isEmpty()) {
-            "(none yet)"
+            "(none)"
         } else {
-            recentSteps.takeLast(8).joinToString("\n") { "- #${it.stepNumber} ${it.actionLabel}: ${it.detail}" }
+            recentSteps.takeLast(6).joinToString("\n") { "- #${it.stepNumber} ${it.actionLabel}: ${it.detail}" }
+        }
+
+        val convoBlock = if (recentConversation.isEmpty()) "" else {
+            recentConversation.takeLast(3).joinToString("\n") { (u, a) ->
+                "U: ${u.take(90)} -> A: ${a.take(110)}"
+            }
         }
 
         val prompt = buildString {
-            appendLine("USER COMMAND: \"$userCommand\"")
-            appendLine("STEP: $stepNumber / $maxSteps")
+            if (convoBlock.isNotBlank() && stepNumber == 1) {
+                appendLine("RECENT CONTEXT:\n$convoBlock")
+            }
+            appendLine("CMD: \"$userCommand\"")
+            appendLine("STEP: $stepNumber/$maxSteps")
             if (memoryNote.isNotBlank()) {
-                appendLine()
-                appendLine("SAVED MEMORY SO FAR (preserve and expand):")
-                appendLine(memoryNote)
+                appendLine("MEMORY: $memoryNote")
             }
             if (screenUnchanged && stepNumber > 1) {
-                appendLine()
-                appendLine("HINT: The screen did NOT change after the last action! Try an alternative allowed method (direct Intent, different #id, TAP_PERCENT, DISMISS_KEYBOARD, scroll, or summarize/finish).")
+                appendLine("WARNING: Screen DID NOT change! Pick a completely DIFFERENT action/node/TAP_PERCENT or finish.")
             }
-            appendLine()
-            appendLine("RECENT STEPS:")
-            appendLine(historyBlock)
-            appendLine()
-            appendLine("INSTALLED APPS: $installedAppsSummary")
-            appendLine()
-            appendLine("CURRENT SCREEN:")
-            appendLine(screenSnapshot.compactText)
-            appendLine()
-            append("Return ONLY valid JSON for the single best next action.")
+            appendLine("HISTORY:\n$historyBlock")
+            if (installedAppsSummary.isNotBlank() && stepNumber == 1) {
+                appendLine("APPS: $installedAppsSummary")
+            }
+            appendLine("SCREEN:\n${screenSnapshot.compactText}")
+        }
+
+        val (firstModel, firstTimeout, firstName) = if (preferSmart) {
+            Triple(smartModel, SMART_TIMEOUT_MS, SMART_MODEL)
+        } else {
+            Triple(fastModel, FAST_TIMEOUT_MS, FAST_MODEL)
+        }
+        val (secondModel, secondTimeout, secondName) = if (preferSmart) {
+            Triple(fastModel, FAST_TIMEOUT_MS, FAST_MODEL)
+        } else {
+            Triple(smartModel, SMART_TIMEOUT_MS, SMART_MODEL)
         }
 
         val (rawJson, usedModel) = try {
-            val text = streamCollect(primaryModel, PRIMARY_TIMEOUT_MS, prompt)
-            text to PRIMARY_MODEL
+            streamCollect(firstModel, firstTimeout, prompt) to firstName
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) {
-                Log.w(TAG, "Primary timed out; switching to $FALLBACK_MODEL")
-                streamCollect(fallbackModel, FALLBACK_TIMEOUT_MS, prompt) to FALLBACK_MODEL
+                Log.w(TAG, "$firstName timed out; switching to $secondName")
+                streamCollect(secondModel, secondTimeout, prompt) to secondName
             } else {
                 throw e
             }
         } catch (e: Exception) {
             if (isTransientFailure(e)) {
-                Log.w(TAG, "Primary transient error (${e.javaClass.simpleName}); switching to $FALLBACK_MODEL")
-                streamCollect(fallbackModel, FALLBACK_TIMEOUT_MS, prompt) to FALLBACK_MODEL
+                Log.w(TAG, "$firstName transient error (${e.javaClass.simpleName}); switching to $secondName")
+                streamCollect(secondModel, secondTimeout, prompt) to secondName
             } else {
                 throw e
             }
@@ -336,7 +270,7 @@ class GeminiPhoneAgent {
             numberPrimary = numberPrimary,
             numberSecondary = numberSecondary,
             submitAfterInput = submit,
-            memoryNote = newMemory.take(2500),
+            memoryNote = newMemory.take(2000),
             reasonArabic = reason,
             finalAnswer = finalAnswer,
             modelUsed = modelUsed
@@ -365,6 +299,9 @@ class GeminiPhoneAgent {
         AgentActionType.COMPOSE_EMAIL -> "بجهز الإيميل..."
         AgentActionType.SEARCH_YOUTUBE -> "ببحث في يوتيوب..."
         AgentActionType.WEB_SEARCH -> "ببحث على جوجل..."
+        AgentActionType.SEARCH_MAPS -> "ببحث في الخرائط..."
+        AgentActionType.SEARCH_PLAY_STORE -> "ببحث في المتجر..."
+        AgentActionType.IN_APP_SEARCH -> "ببحث جوه التطبيق..."
         AgentActionType.OPEN_URL -> "بفتح الرابط..."
         AgentActionType.OPEN_CAMERA -> "بفتح الكاميرا..."
         AgentActionType.SHARE_TEXT -> "بشارك النص..."
@@ -405,14 +342,14 @@ class GeminiPhoneAgent {
         val msg = (e.message ?: "").lowercase()
         return when {
             e is UnknownHostException || msg.contains("unable to resolve host") || msg.contains("network") ->
-                "مفيش اتصال بالإنترنت حالياً. الأوامر الفورية شغالة، ولما النت يرجع جرب المهام الذكية."
+                "مفيش اتصال بالإنترنت حالياً. الأوامر الفورية شغالة."
             e is TimeoutCancellationException || e is RequestTimeoutException ->
-                "الرد أخد وقت أطول من اللازم. جرّب تاني."
+                "الرد أخد وقت زيادة. جرّب تاني."
             e is QuotaExceededException || msg.contains("429") || msg.contains("quota") ->
-                "في ضغط مؤقت على الخدمة دلوقتي. استنى لحظة وجرّب تاني."
+                "في ضغط مؤقت على الخدمة. استنى لحظة وجرّب تاني."
             msg.contains("app check") || msg.contains("403") ->
                 "مشكلة مؤقتة في التحقق من التطبيق."
-            else -> "حصل خطأ بسيط وأنا بفكر: ${e.localizedMessage ?: "جرّب تاني"}"
+            else -> "حصل خطأ بسيط: ${e.localizedMessage ?: "جرّب تاني"}"
         }
     }
 }

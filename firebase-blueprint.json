@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account profile, plan status, and personal referral code.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Display name from Google account." },
+        "email": { "type": "string", "description": "Private email address (owner-only read)." },
+        "referralCode": { "type": "string", "description": "Unique uppercase referral code for sharing." },
+        "planStatus": {
+          "type": "string",
+          "enum": ["free", "pro_referral", "pro_paid"],
+          "description": "Subscription tier; pro_referral unlocked after 7 confirmed referrals."
+        },
+        "redeemedCode": { "type": "string", "description": "Optional friend code already redeemed by this user." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "referralCode", "planStatus", "createdAt", "updatedAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Lookup document mapping a share code to its owner UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Owner UID who generated this referral code." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["ownerId", "createdAt"]
+    },
+    "ReferralRedemption": {
+      "title": "ReferralRedemption",
+      "description": "Verified referral record; document ID equals the unique redeemer UID so each Google account can confirm only once.",
+      "type": "object",
+      "properties": {
+        "redeemerUid": { "type": "string", "description": "UID of the invited friend confirming the share." },
+        "ownerId": { "type": "string", "description": "UID of the user who shared the code (must differ from redeemerUid)." },
+        "code": { "type": "string", "description": "Valid referral code owned by ownerId." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["redeemerUid", "ownerId", "code", "createdAt"]
+    },
+    "CloudCommandRecord": {
+      "title": "CloudCommandRecord",
+      "description": "Cloud-synced voice command history record scoped to the owner.",
+      "type": "object",
+      "properties": {
+        "command": { "type": "string", "description": "Spoken or typed Arabic command." },
+        "summary": { "type": "string", "description": "Short execution outcome reply." },
+        "fullAnswer": { "type": "string", "description": "Optional full AI summary text." },
+        "succeeded": { "type": "boolean", "description": "Whether the command succeeded." },
+        "usedAi": { "type": "boolean", "description": "Whether Gemini was invoked." },
+        "durationMs": { "type": "integer", "description": "Execution time in milliseconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["command", "summary", "succeeded", "usedAi", "durationMs", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and subscription status."
+    },
+    "/referralCodes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Single-code lookup mapping referral code to owner UID (no list queries allowed)."
+    },
+    "/referralRedemptions/{redeemerUid}": {
+      "schema": { "$ref": "#/entities/ReferralRedemption" },
+      "description": "One verified confirmation per unique friend Google account."
+    },
+    "/users/{userId}/commands/{commandId}": {
+      "schema": { "$ref": "#/entities/CloudCommandRecord" },
+      "description": "Per-user synced voice command history."
+    }
+  }
+}

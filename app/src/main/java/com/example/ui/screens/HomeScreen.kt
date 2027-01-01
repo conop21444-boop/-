@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -74,6 +77,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -110,11 +114,15 @@ fun HomeScreen(
     onSpeakText: (String) -> Unit,
     onDismissFullAnswer: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenUpgrade: () -> Unit,
+    isPro: Boolean = false
 ) {
     var textCommand by remember { mutableStateOf("") }
     var showPermissionsSheet by remember { mutableStateOf(false) }
     var showStepDetails by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
 
     val missingCount = listOf(
         !hasMicPermission,
@@ -221,8 +229,37 @@ fun HomeScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    // Compact Upgrade pill
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isPro) VerifiedGreen.copy(alpha = 0.14f) else TrailSandGold.copy(alpha = 0.20f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenUpgrade)
+                            .testTag("open_upgrade_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WorkspacePremium,
+                                contentDescription = "ترقية",
+                                tint = if (isPro) VerifiedGreen else TrailSandGold,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isPro) "برو" else "ترقية",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (isPro) VerifiedGreen else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
                     // Compact Floating Orb toggle pill right in the header
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -293,15 +330,28 @@ fun HomeScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // Multi-ring living voice orb
+                // Multi-ring living voice orb (shrinks neatly when keyboard opens)
+                val compactOrb = hasFullAnswer || isKeyboardOpen
                 Box(
                     modifier = Modifier
-                        .size(if (hasFullAnswer) 156.dp else 210.dp),
+                        .size(
+                            when {
+                                isKeyboardOpen -> 88.dp
+                                hasFullAnswer -> 156.dp
+                                else -> 210.dp
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
                         modifier = Modifier
-                            .size(if (hasFullAnswer) 152.dp else 204.dp)
+                            .size(
+                                when {
+                                    isKeyboardOpen -> 84.dp
+                                    hasFullAnswer -> 152.dp
+                                    else -> 204.dp
+                                }
+                            )
                             .scale(haloScale),
                         shape = CircleShape,
                         color = orbColor.copy(alpha = 0.10f)
@@ -309,7 +359,13 @@ fun HomeScreen(
 
                     Surface(
                         modifier = Modifier
-                            .size(if (hasFullAnswer) 126.dp else 164.dp)
+                            .size(
+                                when {
+                                    isKeyboardOpen -> 72.dp
+                                    hasFullAnswer -> 126.dp
+                                    else -> 164.dp
+                                }
+                            )
                             .scale(coreScale),
                         shape = CircleShape,
                         color = orbColor.copy(alpha = 0.18f)
@@ -317,7 +373,13 @@ fun HomeScreen(
 
                     Surface(
                         modifier = Modifier
-                            .size(if (hasFullAnswer) 96.dp else 124.dp)
+                            .size(
+                                when {
+                                    isKeyboardOpen -> 60.dp
+                                    compactOrb -> 96.dp
+                                    else -> 124.dp
+                                }
+                            )
                             .scale(coreScale)
                             .clip(CircleShape)
                             .clickable(onClick = onMicTap)
@@ -503,8 +565,8 @@ fun HomeScreen(
                     }
                 }
 
-                // Single unobtrusive pill ONLY when a permission is missing
-                AnimatedVisibility(visible = missingCount > 0 && !hasFullAnswer) {
+                // Single unobtrusive pill ONLY when a permission is missing and keyboard is closed
+                AnimatedVisibility(visible = missingCount > 0 && !hasFullAnswer && !isKeyboardOpen) {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f),

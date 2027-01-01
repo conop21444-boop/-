@@ -19,7 +19,7 @@ data class SaydSettings(
     val continuousConversation: Boolean = false,
     val assistantStyle: String = "jarvis", // "jarvis" or "concise"
     val voiceTone: String = "deep",        // "deep", "normal", "fast"
-    val maxAgentSteps: Int = 14,
+    val maxAgentSteps: Int = 8,
     val orbSizeDp: Int = 56,
     val orbOpacity: Float = 0.90f,
     val themeMode: String = "system"
@@ -44,7 +44,7 @@ class SettingsRepository(private val context: Context) {
             continuousConversation = prefs[Keys.CONTINUOUS_CONVERSATION] ?: false,
             assistantStyle = prefs[Keys.ASSISTANT_STYLE] ?: "jarvis",
             voiceTone = prefs[Keys.VOICE_TONE] ?: "deep",
-            maxAgentSteps = (prefs[Keys.MAX_AGENT_STEPS] ?: 14).coerceIn(6, 25),
+            maxAgentSteps = (prefs[Keys.MAX_AGENT_STEPS] ?: 8).coerceIn(4, 16),
             orbSizeDp = (prefs[Keys.ORB_SIZE_DP] ?: 56).coerceIn(48, 68),
             orbOpacity = (prefs[Keys.ORB_OPACITY] ?: 0.90f).coerceIn(0.50f, 1.0f),
             themeMode = prefs[Keys.THEME_MODE] ?: "system"
@@ -73,7 +73,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setMaxAgentSteps(steps: Int) {
-        context.saydDataStore.edit { it[Keys.MAX_AGENT_STEPS] = steps.coerceIn(6, 25) }
+        context.saydDataStore.edit { it[Keys.MAX_AGENT_STEPS] = steps.coerceIn(4, 16) }
     }
 
     suspend fun setOrbSizeDp(sizeDp: Int) {

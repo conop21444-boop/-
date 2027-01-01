@@ -20,7 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,7 +48,11 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     settings: SaydSettings,
     onBack: () -> Unit,
-    onOpenDeveloper: () -> Unit,
+    onOpenUpgrade: () -> Unit,
+    onSignOut: () -> Unit,
+    verifiedReferrals: Int = 0,
+    isPro: Boolean = false,
+    userEmail: String = "",
     onSetSpeakReplies: (Boolean) -> Unit,
     onSetContinuousConversation: (Boolean) -> Unit,
     onSetAssistantStyle: (String) -> Unit,
@@ -252,10 +257,10 @@ fun SettingsScreen(
                             )
                         }
                         Slider(
-                            value = settings.maxAgentSteps.toFloat().coerceIn(6f, 25f),
+                            value = settings.maxAgentSteps.toFloat().coerceIn(4f, 16f),
                             onValueChange = { onSetMaxAgentSteps(it.roundToInt()) },
-                            valueRange = 6f..25f,
-                            steps = 18
+                            valueRange = 4f..16f,
+                            steps = 11
                         )
                     }
                 }
@@ -344,15 +349,15 @@ fun SettingsScreen(
                 }
             }
 
-            // Quiet link to Developer Profile
+            // Upgrade Plan & Verified Share Card (replaces removed Developer section)
             item {
                 SaydClayCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(22.dp))
-                        .clickable(onClick = onOpenDeveloper)
-                        .testTag("open_developer_button")
+                        .clickable(onClick = onOpenUpgrade)
+                        .testTag("settings_upgrade_button")
                 ) {
                     Row(
                         modifier = Modifier
@@ -362,18 +367,18 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Person,
+                            imageVector = Icons.Rounded.WorkspacePremium,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.nav_developer),
+                                text = if (isPro) "باقة برو مفعّلة" else "ترقية صَيد (٤٠٠ج / شهرياً)",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "علي حسن • قصة التطبيق والتواصل",
+                                text = if (isPro) "مزايا السرعة والمزامنة الكاملة شغالة" else "أو مجاناً بمشاركة ٧ أصدقاء ($verifiedReferrals / 7)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -384,6 +389,26 @@ fun SettingsScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+
+            // Account & Sign-Out Card
+            item {
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sign_out_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (userEmail.isNotBlank()) "تسجيل الخروج ($userEmail)" else "تسجيل الخروج"
+                    )
                 }
             }
         }

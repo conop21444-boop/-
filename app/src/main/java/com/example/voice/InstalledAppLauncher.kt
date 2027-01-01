@@ -98,7 +98,7 @@ class InstalledAppLauncher(private val context: Context) {
         return apps
     }
 
-    fun getInstalledAppNamesSummary(limit: Int = 100): String {
+    fun getInstalledAppNamesSummary(limit: Int = 40): String {
         val apps = cachedApps.ifEmpty { refreshApps() }
         return apps.take(limit).joinToString(", ") { it.label }
     }

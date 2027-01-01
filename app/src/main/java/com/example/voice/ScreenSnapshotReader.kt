@@ -34,9 +34,9 @@ data class ScreenSnapshot(
  */
 object ScreenSnapshotReader {
 
-    private const val MAX_NODES = 140
-    private const val MAX_LONG_TEXT_LEN = 520
-    private const val MAX_SHORT_LABEL_LEN = 120
+    private const val MAX_NODES = 75
+    private const val MAX_LONG_TEXT_LEN = 380
+    private const val MAX_SHORT_LABEL_LEN = 90
 
     private val BLOCKED_PACKAGE_EXACT = setOf(
         "com.egyptianbanks.instapay",
@@ -223,10 +223,17 @@ object ScreenSnapshotReader {
             runCatching { traverse(root, 0) }
         }
 
+        var maxRight = 1080
+        var maxBottom = 2200
+        entries.forEach { n ->
+            if (n.bounds.right > maxRight) maxRight = n.bounds.right
+            if (n.bounds.bottom > maxBottom) maxBottom = n.bounds.bottom
+        }
+
         val text = buildString {
             appendLine("APP: $primaryPkg")
             if (entries.isEmpty()) {
-                appendLine("(no readable elements - screen may be loading or protected by FLAG_SECURE)")
+                appendLine("(empty screen - loading or protected)")
             } else {
                 entries.forEach { n ->
                     val flags = buildList {
@@ -235,12 +242,14 @@ object ScreenSnapshotReader {
                         if (n.scrollable) add("scroll")
                         if (n.checked) add("checked")
                         if (n.selected) add("selected")
-                        if (n.multiline) add("multiline")
+                        if (n.multiline) add("multi")
                     }.joinToString(",")
+                    val px = ((n.bounds.centerX().toFloat() / maxRight) * 100f).toInt().coerceIn(1, 99)
+                    val py = ((n.bounds.centerY().toFloat() / maxBottom) * 100f).toInt().coerceIn(1, 99)
                     val labelPart = if (n.label.isNotBlank()) "\"${n.label}\"" else ""
                     val idPart = if (n.viewId.isNotBlank()) " id=${n.viewId}" else ""
                     val flagPart = if (flags.isNotBlank()) " [$flags]" else ""
-                    appendLine("#${n.id} ${n.role} $labelPart$idPart$flagPart".trim())
+                    appendLine("#${n.id} ${n.role} $labelPart$idPart$flagPart @$px,$py".trim())
                 }
             }
         }.trim()

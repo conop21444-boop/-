@@ -377,6 +377,97 @@ class SaydAccessibilityService : AccessibilityService() {
         return null
     }
 
+    /**
+     * Single-step local search accelerator: tries an already-visible search input first,
+     * otherwise clicks a visible search icon/button and enters + submits the query immediately.
+     */
+    fun quickSearchOnCurrentScreen(query: String): Boolean {
+        val clean = query.trim()
+        if (clean.isBlank()) return false
+
+        val roots = collectVisibleRoots()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addAll(roots)
+        var bestInput: AccessibilityNodeInfo? = null
+        var bestSearchButton: AccessibilityNodeInfo? = null
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < 220) {
+            val node = queue.removeFirst()
+            visited++
+            val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
+            if (!visible) continue
+            val isPassword = runCatching { node.isPassword }.getOrDefault(false)
+            if (isPassword) continue
+
+            val text = runCatching { node.text?.toString().orEmpty() }.getOrDefault("").lowercase()
+            val desc = runCatching { node.contentDescription?.toString().orEmpty() }.getOrDefault("").lowercase()
+            val hint = runCatching { node.hintText?.toString().orEmpty() }.getOrDefault("").lowercase()
+            val viewId = runCatching { node.viewIdResourceName.orEmpty() }.getOrDefault("").lowercase()
+            val combined = "$text $desc $hint $viewId"
+            val looksSearch = combined.contains("search") || combined.contains("بحث") ||
+                combined.contains("ابحث") || combined.contains("query")
+
+            val editable = runCatching { node.isEditable }.getOrDefault(false)
+            val clickable = runCatching { node.isClickable }.getOrDefault(false)
+
+            if (editable && looksSearch) {
+                bestInput = node
+                break
+            }
+            if (editable && bestInput == null) {
+                bestInput = node
+            }
+            if (clickable && looksSearch && bestSearchButton == null) {
+                bestSearchButton = node
+            }
+
+            val count = runCatching { node.childCount }.getOrDefault(0)
+            for (i in 0 until count) {
+                runCatching { node.getChild(i) }.getOrNull()?.let { queue.add(it) }
+            }
+        }
+
+        if (bestInput != null) {
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, clean)
+            }
+            runCatching { bestInput.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            runCatching { bestInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+            var ok = runCatching {
+                bestInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }.getOrDefault(false)
+            if (!ok) ok = pasteViaClipboard(bestInput, clean)
+            if (ok) {
+                mainHandler.postDelayed({ submitFocusedInput(bestInput) }, 160L)
+                return true
+            }
+        }
+
+        if (bestSearchButton != null) {
+            val clicked = runCatching { bestSearchButton.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                .getOrDefault(false)
+            if (clicked) {
+                mainHandler.postDelayed({
+                    findFirstEditableNode()?.let { input ->
+                        val args = Bundle().apply {
+                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, clean)
+                        }
+                        runCatching { input.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+                        val typed = runCatching {
+                            input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                        }.getOrDefault(false) || pasteViaClipboard(input, clean)
+                        if (typed) {
+                            mainHandler.postDelayed({ submitFocusedInput(input) }, 160L)
+                        }
+                    }
+                }, 320L)
+                return true
+            }
+        }
+        return false
+    }
+
     fun scrollDown(): Boolean {
         if (tryNativeScroll(forward = true)) return true
         return swipeVertical(startFraction = 0.78f, endFraction = 0.22f, durationMs = 240L)

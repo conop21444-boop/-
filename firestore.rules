@@ -1,0 +1,149 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             isValidCode(data.referralCode) &&
+             data.planStatus in ['free', 'pro_referral', 'pro_paid'] &&
+             (!('redeemedCode' in data) || isValidCode(data.redeemedCode)) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReferralCode(data) {
+      return data.ownerId is string && data.ownerId.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRedemption(data, redeemerUid) {
+      return data.redeemerUid == redeemerUid &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             data.ownerId != redeemerUid &&
+             isValidCode(data.code) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCommand(data) {
+      return data.command is string && data.command.size() >= 1 && data.command.size() <= 500 &&
+             data.summary is string && data.summary.size() <= 500 &&
+             (!('fullAnswer' in data) || (data.fullAnswer is string && data.fullAnswer.size() <= 4000)) &&
+             data.succeeded is bool &&
+             data.usedAi is bool &&
+             data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 600000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // Owner-only user profile (PII email strictly restricted to owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().planStatus == 'free' &&
+                       incoming().createdAt <= request.time &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'referralCode', 'planStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'referralCode', 'planStatus', 'redeemedCode', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().referralCode == existing().referralCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Profile edit only
+                         (incoming().planStatus == existing().planStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])) ||
+                         // Record one-time redeemed friend code
+                         (!('redeemedCode' in existing()) &&
+                          incoming().planStatus == existing().planStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['redeemedCode', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+
+      // Owner-scoped synced voice command history
+      match /commands/{commandId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(commandId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(commandId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['command', 'summary', 'succeeded', 'usedAi', 'durationMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['command', 'summary', 'fullAnswer', 'succeeded', 'usedAi', 'durationMs', 'createdAt']) &&
+                         isValidCommand(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(commandId) && request.auth.uid == userId;
+      }
+    }
+
+    // Lookup-by-code only (no collection listing to prevent scraping)
+    match /referralCodes/{code} {
+      allow get: if isSignedIn() && isValidCode(code);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidCode(code) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'createdAt']) &&
+                       isValidReferralCode(incoming());
+
+      allow update, delete: if false;
+    }
+
+    // Verified referral confirmations: document ID == redeemerUid guarantees 1 per unique Google account
+    match /referralRedemptions/{redeemerUid} {
+      allow get: if isSignedIn() && isValidId(redeemerUid) &&
+                    (request.auth.uid == redeemerUid || resource.data.ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(redeemerUid) &&
+                       request.auth.uid == redeemerUid &&
+                       incoming().keys().hasAll(['redeemerUid', 'ownerId', 'code', 'createdAt']) &&
+                       incoming().keys().hasOnly(['redeemerUid', 'ownerId', 'code', 'createdAt']) &&
+                       isValidRedemption(incoming(), redeemerUid) &&
+                       exists(/databases/$(database)/documents/referralCodes/$(incoming().code)) &&
+                       get(/databases/$(database)/documents/referralCodes/$(incoming().code)).data.ownerId == incoming().ownerId;
+
+      allow update, delete: if false;
+    }
+  }
+}

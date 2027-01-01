@@ -37,10 +37,12 @@ class VoiceAgentOrchestrator(
     private val settingsRepository: SettingsRepository,
     private val historyRepository: VoiceHistoryRepository,
     private val onSpeak: (text: String, autoListenAfter: Boolean) -> Unit = { _, _ -> },
-    private val onStopSpeak: () -> Unit = {}
+    private val onStopSpeak: () -> Unit = {},
+    private val onCommandSaved: (VoiceTaskRecord) -> Unit = {}
 ) {
     private val appLauncher = InstalledAppLauncher(context)
     private val geminiAgent = GeminiPhoneAgent()
+    private val recentConversation = ArrayDeque<Pair<String, String>>()
     private var activeJob: Job? = null
 
     fun cancelActiveTask(reason: String = "تم إيقاف الأمر.") {
@@ -103,8 +105,8 @@ class VoiceAgentOrchestrator(
                             text = fastMatch.targetQuery,
                             emailTo = "",
                             emailSubject = "",
-                            numberPrimary = null,
-                            numberSecondary = null,
+                            numberPrimary = fastMatch.numberPrimary,
+                            numberSecondary = fastMatch.numberSecondary,
                             submit = false
                         )
                     }
@@ -140,7 +142,8 @@ class VoiceAgentOrchestrator(
                         installedAppsSummary = appLauncher.getInstalledAppNamesSummary(),
                         stepNumber = 1,
                         maxSteps = 1,
-                        screenUnchanged = false
+                        screenUnchanged = false,
+                        recentConversation = recentConversation.toList()
                     )
                     if (decision.action == AgentActionType.DONE) {
                         val full = decision.finalAnswer.ifBlank { decision.reasonArabic }
@@ -157,15 +160,33 @@ class VoiceAgentOrchestrator(
                     return@launch
                 }
 
-                val appsSummary = appLauncher.getInstalledAppNamesSummary()
+                // Pre-launch target app in 0ms to save an entire AI roundtrip!
+                val prelaunchApp = FastCommandRouter.detectPrelaunchApp(command)
+                if (prelaunchApp != null) {
+                    val beforeSig = accessibility.captureScreenSnapshot().signature
+                    val (opened, label) = withContext(Dispatchers.Main.immediate) {
+                        appLauncher.launchByQuery(prelaunchApp).fold(
+                            onSuccess = { true to it },
+                            onFailure = { false to "" }
+                        )
+                    }
+                    if (opened) {
+                        val s0 = VoiceStepLog(0, "فتح تطبيق", "فتحت $label ✓", usedAi = false)
+                        steps += s0
+                        VoiceAgentStateBus.recordStep(s0, "فتحت $label…", AgentPhase.ACTING)
+                        waitForScreenChange(accessibility, beforeSig, maxWaitMs = 900L)
+                    }
+                }
+
+                val appsSummary = appLauncher.getInstalledAppNamesSummary(40)
                 var lastSignature = 0
                 var screenUnchanged = false
-                var sameActionStreak = 0
-                var lastActionFingerprint = ""
+                val seenActionCounts = HashMap<String, Int>()
                 var memoryNote = ""
                 var spokeOpeningAck = false
+                val maxSteps = settings.maxAgentSteps.coerceIn(4, 16)
 
-                for (stepNum in 1..settings.maxAgentSteps) {
+                for (stepNum in 1..maxSteps) {
                     val snapshot = accessibility.captureScreenSnapshot()
                     if (snapshot.isBlockedSensitiveApp) {
                         val msg = "وقفت عشان ده تطبيق بنكي أو محفظة محمية."
@@ -178,10 +199,12 @@ class VoiceAgentOrchestrator(
                     screenUnchanged = stepNum > 1 && snapshot.signature == lastSignature && snapshot.signature != 0
 
                     VoiceAgentStateBus.setThinking(
-                        if (stepNum == 1) "بفهم طلبك وبخطط..." else "براجع الشاشة ($stepNum/${settings.maxAgentSteps})...",
+                        if (stepNum == 1) "بفهم وبنفذ…" else "خطوة $stepNum من $maxSteps…",
                         stepNum
                     )
 
+                    val wantsDeepReasoning = listOf("لخص", "ترجم", "اشرح", "اقرا", "اكتبله", "ايميل", "خطة", "حلل")
+                        .any { command.contains(it) }
                     val decision = geminiAgent.decideNextStep(
                         userCommand = command,
                         screenSnapshot = snapshot,
@@ -189,8 +212,10 @@ class VoiceAgentOrchestrator(
                         memoryNote = memoryNote,
                         installedAppsSummary = appsSummary,
                         stepNumber = stepNum,
-                        maxSteps = settings.maxAgentSteps,
-                        screenUnchanged = screenUnchanged
+                        maxSteps = maxSteps,
+                        screenUnchanged = screenUnchanged,
+                        preferSmart = screenUnchanged || wantsDeepReasoning,
+                        recentConversation = recentConversation.toList()
                     )
 
                     if (decision.memoryNote.isNotBlank()) {
@@ -225,30 +250,28 @@ class VoiceAgentOrchestrator(
                     }
 
                     val fingerprint = "${decision.action}:${decision.nodeId}:${decision.xPercent}:${decision.yPercent}:${decision.text}:${snapshot.signature}"
-                    if (fingerprint == lastActionFingerprint && decision.action != AgentActionType.WAIT) {
-                        sameActionStreak++
-                        if (sameActionStreak >= 3) {
-                            val hasMemory = memoryNote.isNotBlank()
-                            val msg = if (hasMemory) "ده اللي قدرت أجمعه قبل ما الشاشة تقف." else "وقفت عشان نفس الخطوة اتكررت من غير تغيير."
-                            if (hasMemory) VoiceAgentStateBus.finishSuccess(msg, memoryNote) else VoiceAgentStateBus.finishError(msg)
-                            if (settings.speakReplies) onSpeak(msg, false)
-                            saveHistory(command, hasMemory, msg, memoryNote, usedAi = true, steps, System.currentTimeMillis() - startedAt)
-                            return@launch
-                        }
-                    } else {
-                        lastActionFingerprint = fingerprint
-                        sameActionStreak = 1
+                    val attempts = (seenActionCounts[fingerprint] ?: 0) + 1
+                    seenActionCounts[fingerprint] = attempts
+                    if (attempts >= 2 && decision.action != AgentActionType.WAIT) {
+                        val hasMemory = memoryNote.isNotBlank()
+                        val msg = if (hasMemory) "ده اللي قدرت أجمعه قبل ما الشاشة تقف." else "وقفت عشان نفس الخطوة اتكررت بدون تغيير."
+                        if (hasMemory) VoiceAgentStateBus.finishSuccess(msg, memoryNote) else VoiceAgentStateBus.finishError(msg)
+                        if (settings.speakReplies) onSpeak(msg, false)
+                        saveHistory(command, hasMemory, msg, memoryNote, usedAi = true, steps, System.currentTimeMillis() - startedAt)
+                        return@launch
                     }
 
-                    if (!spokeOpeningAck && settings.speakReplies && isJarvis) {
+                    if (!spokeOpeningAck && settings.speakReplies && isJarvis && prelaunchApp == null) {
                         spokeOpeningAck = true
                         onSpeak(JarvisPersona.openingAck(true), false)
                     }
 
                     val badge = actionLabelArabic(decision.action)
-                    val preStep = VoiceStepLog(stepNum, badge, decision.reasonArabic, usedAi = true)
-                    steps += preStep
-                    VoiceAgentStateBus.recordStep(preStep, decision.reasonArabic, AgentPhase.ACTING)
+                    VoiceAgentStateBus.recordStep(
+                        VoiceStepLog(stepNum, badge, decision.reasonArabic, usedAi = true),
+                        decision.reasonArabic,
+                        AgentPhase.ACTING
+                    )
 
                     val (ok, info) = withContext(Dispatchers.Main.immediate) {
                         executeAction(
@@ -264,6 +287,14 @@ class VoiceAgentOrchestrator(
                             submit = decision.submitAfterInput
                         )
                     }
+
+                    // Log REAL outcome so Gemini never blindly repeats a failed tap!
+                    val outcomeText = if (ok) {
+                        if (info.isNotBlank()) "✓ ${decision.reasonArabic} ($info)" else "✓ ${decision.reasonArabic}"
+                    } else {
+                        "✗ فشل: ${info.ifBlank { "المحاولة معملتش تأثير" }}"
+                    }
+                    steps += VoiceStepLog(stepNum, badge, outcomeText, usedAi = true)
 
                     if (!ok && info.isNotBlank() && decision.action in setOf(
                             AgentActionType.OPEN_APP,
@@ -283,21 +314,27 @@ class VoiceAgentOrchestrator(
 
                     lastSignature = snapshot.signature
 
-                    val waitMs = when (decision.action) {
-                        AgentActionType.OPEN_APP, AgentActionType.OPEN_SETTINGS_PAGE, AgentActionType.OPEN_CAMERA -> 1300L
-                        AgentActionType.COMPOSE_EMAIL, AgentActionType.COMPOSE_SMS, AgentActionType.OPEN_DIAL_PAD -> 1150L
-                        AgentActionType.SEARCH_YOUTUBE, AgentActionType.WEB_SEARCH, AgentActionType.OPEN_URL -> 1400L
-                        AgentActionType.INPUT_TEXT -> 700L
-                        AgentActionType.SUBMIT_INPUT -> 1400L
-                        AgentActionType.WAIT -> 2200L
-                        AgentActionType.SCROLL_DOWN, AgentActionType.SCROLL_UP -> 750L
-                        else -> 650L
+                    val maxWaitMs = when (decision.action) {
+                        AgentActionType.OPEN_APP, AgentActionType.OPEN_SETTINGS_PAGE, AgentActionType.OPEN_CAMERA -> 950L
+                        AgentActionType.COMPOSE_EMAIL, AgentActionType.COMPOSE_SMS, AgentActionType.OPEN_DIAL_PAD -> 800L
+                        AgentActionType.SEARCH_YOUTUBE, AgentActionType.WEB_SEARCH, AgentActionType.SEARCH_MAPS,
+                        AgentActionType.SEARCH_PLAY_STORE, AgentActionType.OPEN_URL -> 1000L
+                        AgentActionType.IN_APP_SEARCH -> 750L
+                        AgentActionType.INPUT_TEXT -> 360L
+                        AgentActionType.SUBMIT_INPUT -> 850L
+                        AgentActionType.WAIT -> 1150L
+                        AgentActionType.SCROLL_DOWN, AgentActionType.SCROLL_UP -> 360L
+                        else -> 420L
                     }
-                    delay(waitMs)
+                    if (decision.action == AgentActionType.WAIT) {
+                        delay(maxWaitMs)
+                    } else {
+                        waitForScreenChange(accessibility, snapshot.signature, maxWaitMs)
+                    }
                 }
 
                 val hasMemory = memoryNote.isNotBlank()
-                val msg = if (hasMemory) "خلصت الخطوات، وده ملخص اللي جمعته:" else "وصلت للحد الأقصى (${settings.maxAgentSteps} خطوات). قولي لو تحب أكمل."
+                val msg = if (hasMemory) "ده ملخص اللي جمعته:" else "وصلت للحد الأقصى ($maxSteps خطوات). قولي لو تحب أكمل."
                 VoiceAgentStateBus.finishSuccess(msg, fullAnswer = memoryNote)
                 if (settings.speakReplies) onSpeak(msg, autoListen)
                 saveHistory(command, true, msg, memoryNote, usedAi = true, steps, System.currentTimeMillis() - startedAt)
@@ -347,6 +384,12 @@ class VoiceAgentOrchestrator(
             AgentActionType.COMPOSE_EMAIL -> launchEmailCompose(emailTo, emailSubject, text)
             AgentActionType.SEARCH_YOUTUBE -> launchYouTubeSearch(text)
             AgentActionType.WEB_SEARCH -> launchWebSearch(text)
+            AgentActionType.SEARCH_MAPS -> launchMapsSearch(text)
+            AgentActionType.SEARCH_PLAY_STORE -> launchPlayStoreSearch(text)
+            AgentActionType.IN_APP_SEARCH -> {
+                if (acc == null) false to "فعّل إمكانية الوصول الأول للبحث داخل التطبيق"
+                else acc.quickSearchOnCurrentScreen(text) to if (text.isNotBlank()) "تم البحث عن $text" else ""
+            }
             AgentActionType.OPEN_URL -> launchUrl(text)
             AgentActionType.OPEN_CAMERA -> openCamera()
             AgentActionType.SHARE_TEXT -> shareText(text)
@@ -556,6 +599,51 @@ class VoiceAgentOrchestrator(
     private fun launchWebSearch(query: String): Pair<Boolean, String> =
         launchUrl("https://www.google.com/search?q=${Uri.encode(query)}")
 
+    private fun launchMapsSearch(query: String): Pair<Boolean, String> {
+        val geo = Uri.parse("geo:0,0?q=${Uri.encode(query)}")
+        val intent = Intent(Intent.ACTION_VIEW, geo).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true to "تم البحث في الخرائط"
+        }.getOrElse {
+            launchUrl("https://www.google.com/maps/search/?api=1&query=${Uri.encode(query)}")
+        }
+    }
+
+    private fun launchPlayStoreSearch(query: String): Pair<Boolean, String> {
+        val market = Uri.parse("market://search?q=${Uri.encode(query)}&c=apps")
+        val intent = Intent(Intent.ACTION_VIEW, market).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true to "تم البحث في متجر التطبيقات"
+        }.getOrElse {
+            launchUrl("https://play.google.com/store/search?q=${Uri.encode(query)}&c=apps")
+        }
+    }
+
+    private suspend fun waitForScreenChange(
+        acc: SaydAccessibilityService,
+        previousSignature: Int,
+        maxWaitMs: Long,
+        pollMs: Long = 130L
+    ) {
+        var elapsed = 0L
+        while (elapsed < maxWaitMs) {
+            delay(pollMs)
+            elapsed += pollMs
+            val sig = acc.captureScreenSnapshot().signature
+            if (sig != 0 && sig != previousSignature) {
+                delay(90L)
+                return
+            }
+        }
+    }
+
     private fun launchUrl(rawUrl: String): Pair<Boolean, String> {
         val clean = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) rawUrl else "https://$rawUrl"
         val uri = runCatching { Uri.parse(clean) }.getOrNull() ?: return false to "الرابط غير صالح."
@@ -603,6 +691,9 @@ class VoiceAgentOrchestrator(
         AgentActionType.COMPOSE_EMAIL -> "تجهيز إيميل"
         AgentActionType.SEARCH_YOUTUBE -> "بحث يوتيوب"
         AgentActionType.WEB_SEARCH -> "بحث جوجل"
+        AgentActionType.SEARCH_MAPS -> "بحث خرائط"
+        AgentActionType.SEARCH_PLAY_STORE -> "بحث متجر"
+        AgentActionType.IN_APP_SEARCH -> "بحث سريع"
         AgentActionType.OPEN_URL -> "فتح رابط"
         AgentActionType.OPEN_CAMERA -> "فتح الكاميرا"
         AgentActionType.SHARE_TEXT -> "مشاركة"
@@ -636,18 +727,20 @@ class VoiceAgentOrchestrator(
         steps: List<VoiceStepLog>,
         durationMs: Long
     ) {
-        runCatching {
-            historyRepository.addRecord(
-                VoiceTaskRecord(
-                    command = command,
-                    succeeded = succeeded,
-                    summary = summary,
-                    fullAnswer = fullAnswer,
-                    usedAi = usedAi,
-                    steps = steps,
-                    durationMs = durationMs
-                )
-            )
+        val record = VoiceTaskRecord(
+            command = command,
+            succeeded = succeeded,
+            summary = summary,
+            fullAnswer = fullAnswer,
+            usedAi = usedAi,
+            steps = steps,
+            durationMs = durationMs
+        )
+        synchronized(recentConversation) {
+            if (recentConversation.size >= 4) recentConversation.removeFirst()
+            recentConversation.addLast(command to (fullAnswer.ifBlank { summary }))
         }
+        runCatching { historyRepository.addRecord(record) }
+        runCatching { onCommandSaved(record) }
     }
 }
