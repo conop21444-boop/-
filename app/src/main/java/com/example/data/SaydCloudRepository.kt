@@ -2,7 +2,6 @@ package com.example.data
 
 import android.content.Context
 import androidx.annotation.Keep
-import com.example.R
 import com.example.voice.VoiceTaskRecord
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -55,9 +54,16 @@ data class CloudCommandRecord(
 class SaydCloudRepository(private val db: FirebaseFirestore) {
 
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        run {
+            val appContext = context.applicationContext
+            val resId = appContext.resources.getIdentifier(
+                "firestore_database_id",
+                "string",
+                appContext.packageName
+            )
+            val dbId = if (resId != 0) appContext.getString(resId).trim() else ""
+            if (dbId.isNotEmpty()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
+        }
     )
 
     private val auth = Firebase.auth

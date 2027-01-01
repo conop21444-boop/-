@@ -55,13 +55,19 @@ jobs:
             ls -la app/
             exit 1
           fi
-          if ! python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for c in d.get("client",[])), "package_name com.aistudio.etkalemarabi.kmvxqr not found in google-services.json"'; then
+          if ! python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for c in d.get("client",[]))'; then
             echo "::error::app/google-services.json is invalid or missing package com.aistudio.etkalemarabi.kmvxqr."
             exit 1
+          fi
+          if ! python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(o.get("client_type")==3 for c in d.get("client",[]) if c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for o in c.get("oauth_client",[]))'; then
+            echo "::warning::app/google-services.json is missing OAuth web client (client_type 3); Google Sign-In will require the latest app/google-services.json."
           fi
           if [ ! -s "app/src/main/res/values/firebase_applet_config.xml" ] || ! grep -q "recaptcha_site_key" "app/src/main/res/values/firebase_applet_config.xml"; then
             echo "::error::Missing recaptcha_site_key in app/src/main/res/values/firebase_applet_config.xml!"
             exit 1
+          fi
+          if ! grep -q "firestore_database_id" "app/src/main/res/values/firebase_applet_config.xml"; then
+            echo "::warning::firebase_applet_config.xml is missing firestore_database_id; update it from the latest project files for cloud sync."
           fi
           if [ -f "gradlew" ]; then
             sed -i 's/\r$//' gradlew
@@ -141,8 +147,9 @@ jobs:
           set -o pipefail
           BUILD_LOG=/tmp/gradle-build.log
           rm -f "$BUILD_LOG"
+          GRADLE_FLAGS=(assembleRelease --no-daemon --no-configuration-cache --no-build-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2)
           if [ -f "./gradlew" ] && [ -s "gradle/wrapper/gradle-wrapper.jar" ]; then
-            BUILD_CMD=(./gradlew assembleRelease --no-daemon --stacktrace)
+            BUILD_CMD=(./gradlew "${GRADLE_FLAGS[@]}")
           else
             echo "Gradle wrapper incomplete — downloading Gradle 9.3.1 temporarily"
             curl -fsSL --retry 3 https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip \
@@ -150,15 +157,11 @@ jobs:
             rm -rf /tmp/gradle-dist
             unzip -q /tmp/gradle.zip -d /tmp/gradle-dist \
               || { echo "::error::Failed to unzip Gradle 9.3.1 distribution."; exit 1; }
-            BUILD_CMD=(/tmp/gradle-dist/gradle-9.3.1/bin/gradle assembleRelease --no-daemon --stacktrace)
+            BUILD_CMD=(/tmp/gradle-dist/gradle-9.3.1/bin/gradle "${GRADLE_FLAGS[@]}")
           fi
           if ! "${BUILD_CMD[@]}" 2>&1 | tee "$BUILD_LOG"; then
-            SUMMARY="$(grep -E 'FAILURE:|^\* What went wrong:|^> |^e: ' "$BUILD_LOG" | head -n 6 | tr '\n' ' ' | sed 's/  */ /g')"
-            if [ -n "$SUMMARY" ]; then
-              echo "::error::Gradle release build failed: $SUMMARY"
-            else
-              echo "::error::Gradle release build failed (see Build Release APK step log)."
-            fi
+            SUMMARY="$(python3 -c 'import sys; lines=open(sys.argv[1],encoding="utf-8",errors="replace").read().splitlines(); errs=[l.strip() for l in lines if l.startswith("e: ") or "ERROR:" in l or "AAPT:" in l][:4]; what=[]; [what.extend([l.strip()]+([x.strip() for x in lines[i+1:i+7] if x.strip() and not x.startswith("> Task ")] if l.startswith("* What went wrong:") else [])) for i,l in enumerate(lines) if l.startswith("FAILURE:") or l.startswith("* What went wrong:")]; caused=[l.strip() for l in lines if l.startswith("Caused by:")][:2]; parts=list(dict.fromkeys([x for x in errs+what+caused if x])) or [l.strip() for l in lines if l.strip() and not l.startswith("> Task ")][-8:]; print(" | ".join(parts)[:900])' "$BUILD_LOG")"
+            echo "::error::Gradle release build failed: ${SUMMARY:-see Build Release APK step log}"
             exit 1
           fi
           if [ ! -s "app/build/generated/res/processReleaseGoogleServices/values/values.xml" ]; then
