@@ -55,7 +55,10 @@ jobs:
             ls -la app/
             exit 1
           fi
-          python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for c in d.get("client",[])), "package_name com.aistudio.etkalemarabi.kmvxqr not found in google-services.json"'
+          if ! python3 -c 'import json; d=json.load(open("app/google-services.json")); assert any(c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.etkalemarabi.kmvxqr" for c in d.get("client",[])), "package_name com.aistudio.etkalemarabi.kmvxqr not found in google-services.json"'; then
+            echo "::error::app/google-services.json is invalid or missing package com.aistudio.etkalemarabi.kmvxqr."
+            exit 1
+          fi
           if [ ! -s "app/src/main/res/values/firebase_applet_config.xml" ] || ! grep -q "recaptcha_site_key" "app/src/main/res/values/firebase_applet_config.xml"; then
             echo "::error::Missing recaptcha_site_key in app/src/main/res/values/firebase_applet_config.xml!"
             exit 1
@@ -65,7 +68,7 @@ jobs:
             chmod +x gradlew
           fi
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK licenses and ensure API 37
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
@@ -76,9 +79,20 @@ jobs:
           fi
           if [ -n "$SDKMGR" ]; then
             yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$SDK_DIR/platforms/android-37.0" ] && [ ! -d "$SDK_DIR/platforms/android-37" ]; then
+              echo "Installing Android SDK platform 37 and build-tools 37.0.0..."
+              "$SDKMGR" --sdk_root="$SDK_DIR" "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" \
+                || "$SDKMGR" --sdk_root="$SDK_DIR" "platform-tools" "build-tools;37.0.0" "platforms;android-37" \
+                || { echo "::error::Failed to install Android SDK 37 / build-tools 37.0.0 via sdkmanager."; exit 1; }
+            elif [ ! -d "$SDK_DIR/build-tools/37.0.0" ]; then
+              "$SDKMGR" --sdk_root="$SDK_DIR" "build-tools;37.0.0" \
+                || { echo "::error::Failed to install build-tools;37.0.0 via sdkmanager."; exit 1; }
+            fi
           else
-            echo "Warning: sdkmanager not found at $SDK_DIR"
+            echo "::warning::sdkmanager not found at $SDK_DIR; relying on preinstalled SDK."
           fi
+          echo "Installed platforms:" && ls -1 "$SDK_DIR/platforms" 2>/dev/null || true
+          echo "Installed build-tools:" && ls -1 "$SDK_DIR/build-tools" 2>/dev/null || true
 
       - name: Prepare signing keystores
         env:
@@ -90,7 +104,7 @@ jobs:
             elif [ -f debug.keystore.base64 ] && tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && [ -s debug.keystore ]; then
               echo "Decoded debug.keystore from debug.keystore.base64"
             else
-              echo "::warning::Neither DEBUG_KEYSTORE_BASE64 secret nor debug.keystore.base64 found! Android will require uninstalling the old APK before installing this one."
+              echo "::warning::Neither DEBUG_KEYSTORE_BASE64 secret nor debug.keystore.base64 found! Android will require uninstalling the old APK before installing this one, and Google Sign-In will fail unless the matching SHA-1 is registered."
               rm -f debug.keystore
               keytool -genkeypair -v \
                 -keystore debug.keystore \
@@ -105,12 +119,17 @@ jobs:
           fi
           rm -f /tmp/ci-upload.jks
           cp debug.keystore /tmp/ci-upload.jks
-          keytool -changealias \
+          if ! keytool -changealias \
             -keystore /tmp/ci-upload.jks \
             -storepass android \
             -alias androiddebugkey \
             -destalias upload \
-            -keypass android
+            -keypass android; then
+            echo "::error::Failed to prepare signing keystore alias 'upload' (expected alias 'androiddebugkey' with password 'android')."
+            keytool -list -keystore /tmp/ci-upload.jks -storepass android || true
+            exit 1
+          fi
+          keytool -list -v -keystore /tmp/ci-upload.jks -storepass android | grep -E 'Alias name:|SHA1:' || true
           echo "Prepared /tmp/ci-upload.jks (same signature as debug.keystore, alias upload)"
 
       - name: Build Release APK (uses real App Check reCAPTCHA)
@@ -120,13 +139,27 @@ jobs:
           KEY_PASSWORD: android
         run: |
           set -o pipefail
-          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            ./gradlew assembleRelease --no-daemon --stacktrace
+          BUILD_LOG=/tmp/gradle-build.log
+          rm -f "$BUILD_LOG"
+          if [ -f "./gradlew" ] && [ -s "gradle/wrapper/gradle-wrapper.jar" ]; then
+            BUILD_CMD=(./gradlew assembleRelease --no-daemon --stacktrace)
           else
             echo "Gradle wrapper incomplete — downloading Gradle 9.3.1 temporarily"
-            curl -sSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip
-            unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
-            /tmp/gradle-dist/gradle-9.3.1/bin/gradle assembleRelease --no-daemon --stacktrace
+            curl -fsSL --retry 3 https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip \
+              || { echo "::error::Failed to download Gradle 9.3.1 distribution."; exit 1; }
+            rm -rf /tmp/gradle-dist
+            unzip -q /tmp/gradle.zip -d /tmp/gradle-dist \
+              || { echo "::error::Failed to unzip Gradle 9.3.1 distribution."; exit 1; }
+            BUILD_CMD=(/tmp/gradle-dist/gradle-9.3.1/bin/gradle assembleRelease --no-daemon --stacktrace)
+          fi
+          if ! "${BUILD_CMD[@]}" 2>&1 | tee "$BUILD_LOG"; then
+            SUMMARY="$(grep -E 'FAILURE:|^\* What went wrong:|^> |^e: ' "$BUILD_LOG" | head -n 6 | tr '\n' ' ' | sed 's/  */ /g')"
+            if [ -n "$SUMMARY" ]; then
+              echo "::error::Gradle release build failed: $SUMMARY"
+            else
+              echo "::error::Gradle release build failed (see Build Release APK step log)."
+            fi
+            exit 1
           fi
           if [ ! -s "app/build/generated/res/processReleaseGoogleServices/values/values.xml" ]; then
             echo "::error::google-services plugin did not generate Firebase values.xml for release build."
