@@ -2,33 +2,56 @@ package com.example.eye
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.example.voice.ScreenNodeEntry
+import com.example.voice.ScreenSnapshot
+import com.example.voice.ScreenSnapshotReader
+import com.example.voice.VoiceAgentStateBus
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "SaydAccessibility"
 
 /**
- * Real Android AccessibilityService used to:
- *  - Dispatch swipe-up (next video), swipe-down (previous video), and center double-tap (like).
- *  - Track whether YouTube is the active foreground app (package name only) so 3-blink
- *    resolution toggling only activates inside YouTube.
- *  - Automate YouTube's quality menu (144p <-> 720p/480p) strictly on explicit 3-blink demand.
+ * Preserves the existing class name so Samsung users keep their enabled Accessibility toggle
+ * when updating from earlier versions.
  *
- * Never reads messages, passwords, or content from any other app.
+ * Upgraded capabilities:
+ * - Reads active window + dialogs/bottom-sheets/popups (excluding our own overlay).
+ * - Node tap with parent-walk + safe clamped coordinate fallback.
+ * - Long-press node support.
+ * - Smart text entry: ACTION_SET_TEXT with automatic Clipboard PASTE fallback (fixes Compose/WebView apps like Claude/ChatGPT/Gmail).
+ * - Smart scrolling: tries native ACTION_SCROLL_FORWARD/BACKWARD on the largest scrollable container first, then smooth swipe gesture.
+ * - Keyboard dismiss & IME enter submission.
  */
 class SaydAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gestureInFlight = AtomicBoolean(false)
     private val resetFlightRunnable = Runnable { gestureInFlight.set(false) }
-    private var youtubeQualityController: YouTubeQualityController? = null
+    private val nodeLock = Any()
+
+    private var lastNodeMap: Map<Int, AccessibilityNodeInfo> = emptyMap()
+    private var lastScreenNodes: List<ScreenNodeEntry> = emptyList()
 
     companion object {
         @Volatile
@@ -41,24 +64,12 @@ class SaydAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        youtubeQualityController = YouTubeQualityController(this, mainHandler)
-        EyeControlStateBus.setAccessibilityEnabled(true)
-        EyeControlStateBus.setYouTubeForeground(isYouTubeActiveNow())
-        Log.d(TAG, "Accessibility service connected")
+        VoiceAgentStateBus.setAccessibilityEnabled(true)
+        Log.d(TAG, "Voice AccessibilityService connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString()
-            if (!pkg.isNullOrBlank() && pkg != packageName) {
-                EyeControlStateBus.setYouTubeForeground(pkg == YOUTUBE_PACKAGE)
-            }
-        }
-    }
-
-    fun isYouTubeActiveNow(): Boolean {
-        val pkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
-        return pkg == YOUTUBE_PACKAGE
+        // Strictly on-demand: snapshots are only taken when the user issues a voice/text command.
     }
 
     override fun onInterrupt() {
@@ -66,63 +77,380 @@ class SaydAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        mainHandler.removeCallbacksAndMessages(null)
-        gestureInFlight.set(false)
-        youtubeQualityController = null
-        instance = null
-        EyeControlStateBus.setAccessibilityEnabled(false)
-        EyeControlStateBus.setYouTubeForeground(false)
+        teardown()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacksAndMessages(null)
-        gestureInFlight.set(false)
-        youtubeQualityController = null
-        instance = null
-        EyeControlStateBus.setAccessibilityEnabled(false)
-        EyeControlStateBus.setYouTubeForeground(false)
+        teardown()
         super.onDestroy()
     }
 
-    fun toggleYouTubeQuality(
-        preferredHighQuality: Int,
-        onStatus: (message: String, isError: Boolean, completedLow: Boolean?) -> Unit
-    ): Boolean {
-        val controller = youtubeQualityController ?: YouTubeQualityController(this, mainHandler).also {
-            youtubeQualityController = it
+    private fun teardown() {
+        mainHandler.removeCallbacksAndMessages(null)
+        gestureInFlight.set(false)
+        synchronized(nodeLock) {
+            lastNodeMap = emptyMap()
+            lastScreenNodes = emptyList()
         }
-        val (width, height) = screenSize()
-        return controller.toggleQuality(
-            preferredHighQuality = preferredHighQuality,
-            screenWidth = width,
-            screenHeight = height,
-            onStatus = onStatus
-        )
+        instance = null
+        VoiceAgentStateBus.setAccessibilityEnabled(false)
     }
 
-    fun performAction(action: EyeAction): Boolean {
-        if (action == EyeAction.YOUTUBE_TOGGLE_QUALITY) {
-            return false // Handled via toggleYouTubeQuality(...) for live status callbacks
+    fun captureScreenSnapshot(): ScreenSnapshot {
+        val roots = collectVisibleRoots()
+        val (snapshot, nodeMap) = ScreenSnapshotReader.captureFromRoots(roots, packageName)
+        synchronized(nodeLock) {
+            lastNodeMap = nodeMap
+            lastScreenNodes = snapshot.nodes
         }
-        if (!gestureInFlight.compareAndSet(false, true)) {
-            Log.d(TAG, "Skipping overlapping gesture: $action")
-            return false
+        return snapshot
+    }
+
+    private fun collectVisibleRoots(): List<AccessibilityNodeInfo> {
+        val list = mutableListOf<AccessibilityNodeInfo>()
+        runCatching {
+            val winList = windows
+            if (!winList.isNullOrEmpty()) {
+                winList
+                    .filter { it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                    .sortedBy { it.layer }
+                    .forEach { w ->
+                        runCatching { w.root }.getOrNull()?.let { root ->
+                            val pkg = runCatching { root.packageName?.toString() }.getOrNull()
+                            if (pkg != packageName) {
+                                list += root
+                            }
+                        }
+                    }
+            }
         }
+        if (list.isEmpty()) {
+            runCatching { rootInActiveWindow }.getOrNull()?.let { list += it }
+        }
+        return list
+    }
+
+    /**
+     * Draws a crisp, non-interactive amber-green touch ripple directly over the tapped
+     * coordinate using TYPE_ACCESSIBILITY_OVERLAY so the user clearly sees every AI action.
+     */
+    private fun showTouchRipple(x: Float, y: Float, isLongPress: Boolean = false) {
+        mainHandler.post {
+            val wm = getSystemService(WindowManager::class.java) ?: return@post
+            val radiusPx = (resources.displayMetrics.density * if (isLongPress) 38f else 28f).toInt().coerceAtLeast(36)
+            val sizePx = radiusPx * 2
+            val rippleView = object : View(this) {
+                private var progress = 0f
+                private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = resources.displayMetrics.density * 3.2f
+                    color = Color.parseColor(if (isLongPress) "#D8AA55" else "#D8603D")
+                }
+                private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = Color.parseColor(if (isLongPress) "#44D8AA55" else "#44D8603D")
+                }
+
+                override fun onDraw(canvas: Canvas) {
+                    super.onDraw(canvas)
+                    val cx = width / 2f
+                    val cy = height / 2f
+                    val alpha = ((1f - progress) * 255).toInt().coerceIn(0, 255)
+                    val curRadius = (radiusPx * (0.35f + 0.60f * progress)).coerceAtLeast(6f)
+                    fillPaint.alpha = (alpha * 0.45f).toInt()
+                    strokePaint.alpha = alpha
+                    canvas.drawCircle(cx, cy, curRadius, fillPaint)
+                    canvas.drawCircle(cx, cy, curRadius, strokePaint)
+                    if (progress < 1f) {
+                        progress = (progress + 0.08f).coerceAtMost(1f)
+                        postInvalidateOnAnimation()
+                    }
+                }
+            }
+            val params = WindowManager.LayoutParams(
+                sizePx,
+                sizePx,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                this.x = (x - radiusPx).toInt()
+                this.y = (y - radiusPx).toInt()
+            }
+            runCatching { wm.addView(rippleView, params) }
+                .onSuccess {
+                    mainHandler.postDelayed({
+                        runCatching { wm.removeView(rippleView) }
+                    }, 480L)
+                }
+        }
+    }
+
+    fun performBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
+    fun performHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+    fun performRecents(): Boolean = performGlobalAction(GLOBAL_ACTION_RECENTS)
+    fun performNotifications(): Boolean = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+    fun performQuickSettings(): Boolean = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+
+    fun performLockScreen(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        } else {
+            false
+        }
+    }
+
+    fun performTakeScreenshot(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+        } else {
+            false
+        }
+    }
+
+    fun tapPercent(xPercent: Float, yPercent: Float): Boolean {
+        val (w, h) = screenSize()
+        val x = (w * (xPercent.coerceIn(1f, 99f) / 100f))
+        val y = (h * (yPercent.coerceIn(1f, 99f) / 100f))
+        return tapPoint(x, y)
+    }
+
+    fun dismissKeyboard(): Boolean {
+        return runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }.getOrDefault(false)
+    }
+
+    fun tapNodeById(nodeId: Int): Boolean {
+        val (entry, node) = synchronized(nodeLock) {
+            lastScreenNodes.firstOrNull { it.id == nodeId } to lastNodeMap[nodeId]
+        }
+
+        if (node != null && entry?.isSensitivePassword != true) {
+            var current: AccessibilityNodeInfo? = node
+            var hops = 0
+            while (current != null && hops < 5) {
+                val isClickable = runCatching { current.isClickable }.getOrDefault(false)
+                if (isClickable) {
+                    val clicked = runCatching { current.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+                        .getOrDefault(false)
+                    if (clicked) {
+                        if (entry != null && !entry.bounds.isEmpty) {
+                            showTouchRipple(entry.bounds.centerX().toFloat(), entry.bounds.centerY().toFloat())
+                        }
+                        return true
+                    }
+                }
+                current = runCatching { current.parent }.getOrNull()
+                hops++
+            }
+        }
+
+        if (entry != null && !entry.bounds.isEmpty) {
+            val (w, h) = screenSize()
+            val tx = entry.bounds.centerX().toFloat().coerceIn(8f, w - 8f)
+            val ty = entry.bounds.centerY().toFloat().coerceIn(8f, h - 8f)
+            return tapPoint(tx, ty)
+        }
+        return false
+    }
+
+    fun longPressNodeById(nodeId: Int): Boolean {
+        val (entry, node) = synchronized(nodeLock) {
+            lastScreenNodes.firstOrNull { it.id == nodeId } to lastNodeMap[nodeId]
+        }
+        if (node != null && entry?.isSensitivePassword != true) {
+            var current: AccessibilityNodeInfo? = node
+            var hops = 0
+            while (current != null && hops < 4) {
+                if (runCatching { current.isLongClickable }.getOrDefault(false)) {
+                    val ok = runCatching { current.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) }
+                        .getOrDefault(false)
+                    if (ok) {
+                        if (entry != null && !entry.bounds.isEmpty) {
+                            showTouchRipple(entry.bounds.centerX().toFloat(), entry.bounds.centerY().toFloat(), isLongPress = true)
+                        }
+                        return true
+                    }
+                }
+                current = runCatching { current.parent }.getOrNull()
+                hops++
+            }
+        }
+        if (entry != null && !entry.bounds.isEmpty) {
+            val (w, h) = screenSize()
+            val tx = entry.bounds.centerX().toFloat().coerceIn(8f, w - 8f)
+            val ty = entry.bounds.centerY().toFloat().coerceIn(8f, h - 8f)
+            showTouchRipple(tx, ty, isLongPress = true)
+            return dispatchSingleTap(tx, ty, durationMs = 620L) {}
+        }
+        return false
+    }
+
+    fun inputTextOnNode(nodeId: Int?, text: String, submit: Boolean = false): Boolean {
+        val targetNode = synchronized(nodeLock) {
+            when {
+                nodeId != null -> lastNodeMap[nodeId]
+                else -> null
+            }
+        } ?: findFirstEditableNode()
+
+        if (targetNode == null) return false
+        if (runCatching { targetNode.isPassword }.getOrDefault(true)) return false
+
+        runCatching { targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+        runCatching { targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        var ok = runCatching {
+            targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }.getOrDefault(false)
+
+        // Fallback for Compose/WebView/React Native inputs (Claude, ChatGPT, Gmail body) that reject ACTION_SET_TEXT
+        if (!ok) {
+            ok = pasteViaClipboard(targetNode, text)
+        }
+
+        if (ok && submit) {
+            mainHandler.postDelayed({ submitFocusedInput(targetNode) }, 220L)
+        }
+        return ok
+    }
+
+    private fun pasteViaClipboard(node: AccessibilityNodeInfo, text: String): Boolean {
+        val cm = getSystemService(ClipboardManager::class.java) ?: return false
+        val previous = runCatching { cm.primaryClip }.getOrNull()
+        val copied = runCatching {
+            cm.setPrimaryClip(ClipData.newPlainText("SAYD_INPUT", text))
+            true
+        }.getOrDefault(false)
+        if (!copied) return false
+
+        // Select existing text if possible, then paste
+        val pasted = runCatching {
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }.getOrDefault(false)
+
+        mainHandler.postDelayed({
+            if (previous != null) {
+                runCatching { cm.setPrimaryClip(previous) }
+            }
+        }, 500L)
+        return pasted
+    }
+
+    fun submitFocusedInput(node: AccessibilityNodeInfo? = null): Boolean {
+        val target = node ?: findFirstEditableNode() ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val ok = runCatching {
+                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun findFirstEditableNode(): AccessibilityNodeInfo? {
+        val roots = collectVisibleRoots()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addAll(roots)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 220) {
+            val curr = queue.removeFirst()
+            visited++
+            val visible = runCatching { curr.isVisibleToUser }.getOrDefault(false)
+            val editable = runCatching { curr.isEditable }.getOrDefault(false)
+            val password = runCatching { curr.isPassword }.getOrDefault(false)
+            if (visible && editable && !password) {
+                return curr
+            }
+            val count = runCatching { curr.childCount }.getOrDefault(0)
+            for (i in 0 until count) {
+                runCatching { curr.getChild(i) }.getOrNull()?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    fun scrollDown(): Boolean {
+        if (tryNativeScroll(forward = true)) return true
+        return swipeVertical(startFraction = 0.78f, endFraction = 0.22f, durationMs = 240L)
+    }
+
+    fun scrollUp(): Boolean {
+        if (tryNativeScroll(forward = false)) return true
+        return swipeVertical(startFraction = 0.24f, endFraction = 0.78f, durationMs = 250L)
+    }
+
+    fun scrollLeft(): Boolean = swipeHorizontal(startFraction = 0.80f, endFraction = 0.20f, durationMs = 220L)
+    fun scrollRight(): Boolean = swipeHorizontal(startFraction = 0.20f, endFraction = 0.80f, durationMs = 220L)
+
+    private fun tryNativeScroll(forward: Boolean): Boolean {
+        val candidates = synchronized(nodeLock) {
+            lastScreenNodes
+                .filter { it.scrollable }
+                .sortedByDescending { it.bounds.width().toLong() * it.bounds.height().toLong() }
+                .mapNotNull { entry -> lastNodeMap[entry.id] }
+        }
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        for (node in candidates) {
+            val ok = runCatching { node.performAction(action) }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    fun performCenterDoubleTap(): Boolean {
+        if (!gestureInFlight.compareAndSet(false, true)) return false
         mainHandler.removeCallbacks(resetFlightRunnable)
         mainHandler.postDelayed(resetFlightRunnable, 750L)
 
-        val dispatched = when (action) {
-            EyeAction.NEXT_VIDEO -> swipeVertical(startFraction = 0.76f, endFraction = 0.20f, durationMs = 240L)
-            EyeAction.PREVIOUS_VIDEO -> swipeVertical(startFraction = 0.24f, endFraction = 0.78f, durationMs = 260L)
-            EyeAction.LIKE_DOUBLE_TAP -> performCenterDoubleTap()
-            EyeAction.YOUTUBE_TOGGLE_QUALITY -> false
+        val (width, height) = screenSize()
+        val x = width * 0.50f
+        val y = height * 0.46f
+
+        return dispatchSingleTap(x, y) { completed ->
+            if (!completed) {
+                mainHandler.removeCallbacks(resetFlightRunnable)
+                gestureInFlight.set(false)
+                return@dispatchSingleTap
+            }
+            mainHandler.postDelayed({
+                val ok2 = dispatchSingleTap(x, y) {
+                    mainHandler.removeCallbacks(resetFlightRunnable)
+                    gestureInFlight.set(false)
+                }
+                if (!ok2) {
+                    mainHandler.removeCallbacks(resetFlightRunnable)
+                    gestureInFlight.set(false)
+                }
+            }, 65L)
         }
-        if (!dispatched) {
+    }
+
+    fun tapPoint(x: Float, y: Float): Boolean {
+        if (!gestureInFlight.compareAndSet(false, true)) return false
+        mainHandler.removeCallbacks(resetFlightRunnable)
+        mainHandler.postDelayed(resetFlightRunnable, 500L)
+
+        val (w, h) = screenSize()
+        val cx = x.coerceIn(4f, w - 4f)
+        val cy = y.coerceIn(4f, h - 4f)
+        showTouchRipple(cx, cy)
+        val ok = dispatchSingleTap(cx, cy) {
             mainHandler.removeCallbacks(resetFlightRunnable)
             gestureInFlight.set(false)
         }
-        return dispatched
+        if (!ok) {
+            mainHandler.removeCallbacks(resetFlightRunnable)
+            gestureInFlight.set(false)
+        }
+        return ok
     }
 
     private fun screenSize(): Pair<Float, Float> {
@@ -139,90 +467,84 @@ class SaydAccessibilityService : AccessibilityService() {
     }
 
     private fun swipeVertical(startFraction: Float, endFraction: Float, durationMs: Long): Boolean {
+        if (!gestureInFlight.compareAndSet(false, true)) return false
+        mainHandler.removeCallbacks(resetFlightRunnable)
+        mainHandler.postDelayed(resetFlightRunnable, 600L)
+
         val (width, height) = screenSize()
-        val x = width * 0.50f
-        val startY = height * startFraction
-        val endY = height * endFraction
-
+        showTouchRipple(width * 0.50f, height * startFraction)
         val path = Path().apply {
-            moveTo(x, startY)
-            lineTo(x, endY)
+            moveTo(width * 0.50f, height * startFraction)
+            lineTo(width * 0.50f, height * endFraction)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-        val gesture = GestureDescription.Builder()
-            .addStroke(stroke)
-            .build()
-        return dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    mainHandler.removeCallbacks(resetFlightRunnable)
-                    gestureInFlight.set(false)
-                }
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    mainHandler.removeCallbacks(resetFlightRunnable)
-                    gestureInFlight.set(false)
-                }
-            },
-            mainHandler
-        )
+        val dispatched = dispatchPath(path, durationMs)
+        if (!dispatched) {
+            mainHandler.removeCallbacks(resetFlightRunnable)
+            gestureInFlight.set(false)
+        }
+        return dispatched
     }
 
-    private fun performCenterDoubleTap(): Boolean {
-        val (width, height) = screenSize()
-        val x = width * 0.50f
-        val y = height * 0.46f
+    private fun swipeHorizontal(startFraction: Float, endFraction: Float, durationMs: Long): Boolean {
+        if (!gestureInFlight.compareAndSet(false, true)) return false
+        mainHandler.removeCallbacks(resetFlightRunnable)
+        mainHandler.postDelayed(resetFlightRunnable, 600L)
 
-        return dispatchSingleTap(
-            x = x,
-            y = y,
-            onDone = { completed ->
-                if (!completed) {
-                    mainHandler.removeCallbacks(resetFlightRunnable)
-                    gestureInFlight.set(false)
-                    return@dispatchSingleTap
-                }
-                mainHandler.postDelayed({
-                    val ok2 = dispatchSingleTap(
-                        x = x,
-                        y = y,
-                        onDone = {
-                            mainHandler.removeCallbacks(resetFlightRunnable)
-                            gestureInFlight.set(false)
-                        }
-                    )
-                    if (!ok2) {
+        val (width, height) = screenSize()
+        val y = height * 0.50f
+        showTouchRipple(width * startFraction, y)
+        val path = Path().apply {
+            moveTo(width * startFraction, y)
+            lineTo(width * endFraction, y)
+        }
+        val dispatched = dispatchPath(path, durationMs)
+        if (!dispatched) {
+            mainHandler.removeCallbacks(resetFlightRunnable)
+            gestureInFlight.set(false)
+        }
+        return dispatched
+    }
+
+    private fun dispatchPath(path: Path, durationMs: Long): Boolean {
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return runCatching {
+            dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
                         mainHandler.removeCallbacks(resetFlightRunnable)
                         gestureInFlight.set(false)
                     }
-                }, 65L)
-            }
-        )
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        mainHandler.removeCallbacks(resetFlightRunnable)
+                        gestureInFlight.set(false)
+                    }
+                },
+                mainHandler
+            )
+        }.getOrDefault(false)
     }
 
     private fun dispatchSingleTap(
         x: Float,
         y: Float,
+        durationMs: Long = 42L,
         onDone: (Boolean) -> Unit
     ): Boolean {
         val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 42L)
-        val gesture = GestureDescription.Builder()
-            .addStroke(stroke)
-            .build()
-        return dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    onDone(true)
-                }
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    onDone(false)
-                }
-            },
-            mainHandler
-        )
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return runCatching {
+            dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) = onDone(true)
+                    override fun onCancelled(gestureDescription: GestureDescription?) = onDone(false)
+                },
+                mainHandler
+            )
+        }.getOrDefault(false)
     }
 }

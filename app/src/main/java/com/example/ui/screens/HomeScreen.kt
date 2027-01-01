@@ -1,425 +1,665 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
-import com.example.data.HuntEntity
-import com.example.service.ServiceSnapshot
-import com.example.ui.GalleryScanState
-import com.example.ui.components.ClayLogoBadge
-import com.example.ui.components.HuntItemCard
-import com.example.ui.components.SaydClayCard
-import com.example.ui.components.SectionHeaderRow
+import com.example.ui.components.PalestineFlagBadge
 import com.example.ui.theme.CrosshairOrange
 import com.example.ui.theme.HunterGreenDeep
+import com.example.ui.theme.SkyBlueSecondary
+import com.example.ui.theme.TrailSandGold
 import com.example.ui.theme.VerifiedGreen
+import com.example.voice.AgentPhase
+import com.example.voice.VoiceAgentSnapshot
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    serviceState: ServiceSnapshot,
-    recentHunts: List<HuntEntity>,
-    galleryScanState: GalleryScanState,
+    agentState: VoiceAgentSnapshot,
+    hasMicPermission: Boolean,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
+    isAccessibilityEnabled: Boolean,
+    onRequestMicPermission: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onStartHunting: () -> Unit,
-    onStopHunting: () -> Unit,
-    onPickGalleryImage: () -> Unit,
-    onOpenLibrary: () -> Unit,
-    onOpenHuntDetails: (Long) -> Unit,
-    onOpenEyeControl: () -> Unit,
-    isEyeControlRunning: Boolean,
-    onOpenUrl: (String) -> Unit,
-    onCopyUrl: (String) -> Unit
+    onOpenAccessibilitySettings: () -> Unit,
+    onMicTap: () -> Unit,
+    onSubmitTextCommand: (String) -> Unit,
+    onStartOrbService: () -> Unit,
+    onStopOrbService: () -> Unit,
+    onCopyText: (String) -> Unit,
+    onSpeakText: (String) -> Unit,
+    onDismissFullAnswer: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    val missingOverlay = !hasOverlayPermission
-    val missingNotifications = !hasNotificationPermission
+    var textCommand by remember { mutableStateOf("") }
+    var showPermissionsSheet by remember { mutableStateOf(false) }
+    var showStepDetails by remember { mutableStateOf(false) }
+
+    val missingCount = listOf(
+        !hasMicPermission,
+        !isAccessibilityEnabled,
+        !hasOverlayPermission,
+        !hasNotificationPermission
+    ).count { it }
+
+    val orbColor by animateColorAsState(
+        targetValue = when (agentState.phase) {
+            AgentPhase.LISTENING -> CrosshairOrange
+            AgentPhase.THINKING -> SkyBlueSecondary
+            AgentPhase.ACTING -> VerifiedGreen
+            AgentPhase.SPEAKING -> TrailSandGold
+            AgentPhase.DONE -> VerifiedGreen
+            AgentPhase.ERROR -> MaterialTheme.colorScheme.error
+            AgentPhase.IDLE -> HunterGreenDeep
+        },
+        animationSpec = tween(320),
+        label = "orb_color"
+    )
+
+    val pulseTransition = rememberInfiniteTransition(label = "orb_pulse")
+    val coreScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = when (agentState.phase) {
+            AgentPhase.LISTENING -> 1.07f
+            AgentPhase.SPEAKING -> 1.05f
+            AgentPhase.THINKING, AgentPhase.ACTING -> 1.03f
+            else -> 1f
+        },
+        animationSpec = infiniteRepeatable(tween(780), RepeatMode.Reverse),
+        label = "orb_core_scale"
+    )
+    val haloScale by pulseTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = when (agentState.phase) {
+            AgentPhase.LISTENING -> 1.18f
+            AgentPhase.SPEAKING -> 1.14f
+            AgentPhase.THINKING, AgentPhase.ACTING -> 1.09f
+            else -> 1.02f
+        },
+        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+        label = "orb_halo_scale"
+    )
+
+    val hasFullAnswer = agentState.lastFullAnswer.isNotBlank()
+    val shownTranscript = agentState.liveTranscript.ifBlank { agentState.activeCommand }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .drawBehind {
+                // Soft ambient radial glow centered around the voice orb
+                val glowRadius = size.minDimension * 0.72f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            orbColor.copy(alpha = 0.13f),
+                            orbColor.copy(alpha = 0.04f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width / 2f, size.height * 0.44f),
+                        radius = glowRadius
+                    ),
+                    radius = glowRadius,
+                    center = Offset(size.width / 2f, size.height * 0.44f)
+                )
+            }
+            .imePadding()
+            .testTag("home_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
-                .testTag("home_screen"),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Subtle side badge + Clean centered clay-craft brand header
-            item {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            // 1. Whisper-quiet single top bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PalestineFlagBadge()
-                    }
-
-                    ClayLogoBadge(size = 104.dp)
-
                     Text(
                         text = "SAYD",
-                        style = MaterialTheme.typography.headlineLarge.copy(
+                        style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 2.sp
                         ),
                         color = MaterialTheme.colorScheme.onBackground
                     )
+                    PalestineFlagBadge()
+                }
 
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    // Compact Floating Orb toggle pill right in the header
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (serviceState.isRunning) {
+                        color = if (agentState.isServiceRunning) {
                             VerifiedGreen.copy(alpha = 0.14f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable {
+                                if (agentState.isServiceRunning) onStopOrbService() else onStartOrbService()
+                            }
+                            .testTag("toggle_voice_service_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (serviceState.isRunning) VerifiedGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                        if (agentState.isServiceRunning) VerifiedGreen
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                     )
                             )
                             Text(
-                                text = if (serviceState.isRunning) "شغّال" else "متوقف",
+                                text = "العائمة",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (serviceState.isRunning) VerifiedGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (agentState.isServiceRunning) VerifiedGreen else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+
+                    IconButton(
+                        onClick = onOpenHistory,
+                        modifier = Modifier.testTag("open_history_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = "سجل الأوامر",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "الإعدادات",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
 
-            // Primary Start/Stop + Secondary Gallery buttons (clean & direct)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = { if (serviceState.isRunning) onStopHunting() else onStartHunting() },
+            // 2. Centered hero voice stage — pure space and calm
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                // Multi-ring living voice orb
+                Box(
+                    modifier = Modifier
+                        .size(if (hasFullAnswer) 156.dp else 210.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .testTag("toggle_hunt_service_button"),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (serviceState.isRunning) CrosshairOrange else HunterGreenDeep,
-                            contentColor = Color.White
-                        ),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (serviceState.isRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (serviceState.isRunning) "إيقاف الصيد" else "تشغيل الصيد",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
+                            .size(if (hasFullAnswer) 152.dp else 204.dp)
+                            .scale(haloScale),
+                        shape = CircleShape,
+                        color = orbColor.copy(alpha = 0.10f)
+                    ) {}
 
-                    OutlinedButton(
-                        onClick = onPickGalleryImage,
-                        enabled = galleryScanState !is GalleryScanState.Scanning,
+                    Surface(
+                        modifier = Modifier
+                            .size(if (hasFullAnswer) 126.dp else 164.dp)
+                            .scale(coreScale),
+                        shape = CircleShape,
+                        color = orbColor.copy(alpha = 0.18f)
+                    ) {}
+
+                    Surface(
+                        modifier = Modifier
+                            .size(if (hasFullAnswer) 96.dp else 124.dp)
+                            .scale(coreScale)
+                            .clip(CircleShape)
+                            .clickable(onClick = onMicTap)
+                            .testTag("main_mic_button"),
+                        shape = CircleShape,
+                        color = orbColor,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(2.5.dp, Color.White.copy(alpha = 0.85f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            when (agentState.phase) {
+                                AgentPhase.THINKING -> CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                                AgentPhase.ACTING -> Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = "إيقاف الأمر",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                AgentPhase.LISTENING -> Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = "بسمعك",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                                AgentPhase.SPEAKING -> Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = "بيرد عليك",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(46.dp)
+                                )
+                                AgentPhase.DONE -> Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "تم",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                AgentPhase.ERROR -> Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = "خطأ",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                AgentPhase.IDLE -> Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "اضغط واتكلم",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(46.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Single serene status caption
+                Text(
+                    text = when (agentState.phase) {
+                        AgentPhase.IDLE -> "اضغط واتكلم"
+                        AgentPhase.LISTENING -> "بسمعك…"
+                        AgentPhase.THINKING -> agentState.statusText.ifBlank { "بفكر…" }
+                        AgentPhase.ACTING -> agentState.statusText.ifBlank { "بنفذ…" }
+                        AgentPhase.SPEAKING -> "بيرد عليك…"
+                        AgentPhase.DONE -> agentState.lastReply.ifBlank { "تمام" }
+                        AgentPhase.ERROR -> agentState.errorMessage.ifBlank { "حصل خطأ، جرّب تاني" }
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = when (agentState.phase) {
+                        AgentPhase.ERROR -> MaterialTheme.colorScheme.error
+                        AgentPhase.DONE -> VerifiedGreen
+                        AgentPhase.SPEAKING -> TrailSandGold
+                        else -> MaterialTheme.colorScheme.onBackground
+                    },
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+
+                // Whisper-quiet live transcript (tap to toggle step trace)
+                AnimatedVisibility(
+                    visible = shownTranscript.isNotBlank() && !hasFullAnswer && agentState.phase != AgentPhase.IDLE,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .clickable(enabled = agentState.activeSteps.isNotEmpty()) {
+                                showStepDetails = !showStepDetails
+                            }
+                    ) {
+                        Text(
+                            text = "“$shownTranscript”",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        if (showStepDetails && agentState.activeSteps.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = agentState.activeSteps.last().let { "${it.actionLabel} • ${it.detail}" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Single clean answer card only when there is a rich summary/reply
+                AnimatedVisibility(
+                    visible = hasFullAnswer,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("pick_gallery_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant)
+                            .padding(top = 18.dp)
+                            .heightIn(max = 260.dp)
+                            .testTag("full_answer_card"),
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                        tonalElevation = 2.dp
                     ) {
-                        if (galleryScanState is GalleryScanState.Scanning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = "جاري الفحص...")
-                        } else {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 6.dp)
+                            ) {
+                                Text(
+                                    text = agentState.lastFullAnswer,
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 25.sp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { onSpeakText(agentState.lastFullAnswer) }) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = "قراءة",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(onClick = { onCopyText(agentState.lastFullAnswer) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "نسخ",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(onClick = onDismissFullAnswer) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "إغلاق",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Single unobtrusive pill ONLY when a permission is missing
+                AnimatedVisibility(visible = missingCount > 0 && !hasFullAnswer) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, CrosshairOrange.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .padding(top = 24.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showPermissionsSheet = true }
+                            .testTag("open_permissions_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.PhotoLibrary,
+                                imageVector = Icons.Rounded.Tune,
                                 contentDescription = null,
-                                modifier = Modifier.size(19.dp)
+                                tint = CrosshairOrange,
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(text = "اختيار صورة من المعرض")
+                            Text(
+                                text = if (missingCount == 1) "باقي صلاحية واحدة للتشغيل الكامل" else "باقي $missingCount صلاحيات للتشغيل الكامل",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenEyeControl,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("open_eye_control_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(
-                            1.2.dp,
-                            if (isEyeControlRunning) VerifiedGreen else MaterialTheme.colorScheme.outlineVariant
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = null,
-                            tint = if (isEyeControlRunning) VerifiedGreen else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isEyeControlRunning) "التحكم بالعين (شغّال)" else "التحكم بالعين",
-                            color = if (isEyeControlRunning) VerifiedGreen else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    if (!serviceState.isRunning && serviceState.errorMessage.isNotBlank()) {
-                        Text(
-                            text = serviceState.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    if (galleryScanState is GalleryScanState.Error) {
-                        Text(
-                            text = galleryScanState.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
             }
 
-            // Show permissions ONLY when something is missing
-            if (missingOverlay || missingNotifications) {
-                item {
-                    SaydClayCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            // 3. Single whisper-clean bottom input pill
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+                tonalElevation = 1.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Column(
+                        if (textCommand.isEmpty()) {
+                            Text(
+                                text = "أو اكتب أمرك هنا…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            )
+                        }
+                        BasicTextField(
+                            value = textCommand,
+                            onValueChange = { textCommand = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    if (textCommand.isNotBlank()) {
+                                        onSubmitTextCommand(textCommand.trim())
+                                        textCommand = ""
+                                    }
+                                }
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (missingOverlay) {
-                                CompactPermissionRow(
-                                    icon = Icons.Rounded.Layers,
-                                    label = "الظهور فوق التطبيقات",
-                                    onGrant = onRequestOverlayPermission,
-                                    testTag = "grant_overlay_button"
-                                )
+                                .testTag("text_command_input")
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (textCommand.isNotBlank()) {
+                                onSubmitTextCommand(textCommand.trim())
+                                textCommand = ""
                             }
-                            if (missingNotifications) {
-                                CompactPermissionRow(
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    label = "صلاحية الإشعارات",
-                                    onGrant = onRequestNotificationPermission,
-                                    testTag = "grant_notification_button"
-                                )
+                        },
+                        enabled = textCommand.isNotBlank(),
+                        modifier = Modifier.testTag("send_text_command_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "إرسال",
+                            tint = if (textCommand.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                             }
-                        }
+                        )
                     }
                 }
             }
-
-            // Minimal 3-chip floating button quick hint
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GestureHintChip(
-                        icon = Icons.Rounded.TouchApp,
-                        label = "ضغطة: التقاط",
-                        modifier = Modifier.weight(1f)
-                    )
-                    GestureHintChip(
-                        icon = Icons.Rounded.CropFree,
-                        label = "مطوّلة: قص",
-                        modifier = Modifier.weight(1f)
-                    )
-                    GestureHintChip(
-                        icon = Icons.Rounded.Videocam,
-                        label = "مطوّلة: فيديو",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Recent saved links preview
-            if (recentHunts.isNotEmpty()) {
-                item {
-                    SectionHeaderRow(
-                        title = stringResource(R.string.home_recent_title),
-                        actionLabel = stringResource(R.string.home_view_all),
-                        onAction = onOpenLibrary
-                    )
-                }
-
-                items(recentHunts.take(3), key = { it.id }) { hunt ->
-                    HuntItemCard(
-                        hunt = hunt,
-                        onOpenDetails = { onOpenHuntDetails(hunt.id) },
-                        onOpenUrl = onOpenUrl,
-                        onCopyUrl = onCopyUrl
-                    )
-                }
-            }
-
-            item { Spacer(modifier = Modifier.height(6.dp)) }
         }
     }
-}
 
-@Composable
-private fun GestureHintChip(
-    icon: ImageVector,
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+    if (showPermissionsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPermissionsSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactPermissionRow(
-    icon: ImageVector,
-    label: String,
-    onGrant: () -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .height(48.dp)
-                .clip(RoundedCornerShape(50))
-                .clickable(onClick = onGrant)
-                .testTag(testTag)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 16.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "تفعيل",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
+                    text = "صلاحيات التشغيل",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                PermissionSheetRow(
+                    icon = Icons.Rounded.Mic,
+                    label = "الميكروفون",
+                    granted = hasMicPermission,
+                    onGrant = onRequestMicPermission,
+                    testTag = "grant_mic_button"
+                )
+                PermissionSheetRow(
+                    icon = Icons.Rounded.AccessibilityNew,
+                    label = "إمكانية الوصول",
+                    granted = isAccessibilityEnabled,
+                    onGrant = onOpenAccessibilitySettings,
+                    testTag = "grant_accessibility_button"
+                )
+                PermissionSheetRow(
+                    icon = Icons.Rounded.Layers,
+                    label = "الظهور فوق التطبيقات",
+                    granted = hasOverlayPermission,
+                    onGrant = onRequestOverlayPermission,
+                    testTag = "grant_overlay_button"
+                )
+                PermissionSheetRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    label = "الإشعارات",
+                    granted = hasNotificationPermission,
+                    onGrant = onRequestNotificationPermission,
+                    testTag = "grant_notification_button"
                 )
             }
         }
@@ -427,48 +667,70 @@ private fun CompactPermissionRow(
 }
 
 @Composable
-private fun PalestineFlagBadge(modifier: Modifier = Modifier) {
+private fun PermissionSheetRow(
+    icon: ImageVector,
+    label: String,
+    granted: Boolean,
+    onGrant: () -> Unit,
+    testTag: String
+) {
     Surface(
-        modifier = modifier.testTag("palestine_free_badge"),
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            1.dp,
+            if (granted) VerifiedGreen.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant
+        )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "فلسطين حرة",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (granted) VerifiedGreen else CrosshairOrange,
+                modifier = Modifier.size(22.dp)
             )
-            Surface(
-                shape = RoundedCornerShape(2.dp),
-                border = BorderStroke(0.5.dp, Color.Black.copy(alpha = 0.25f))
-            ) {
-                Canvas(
-                    modifier = Modifier.size(width = 20.dp, height = 13.dp)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (granted) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "مفعّل",
+                    tint = VerifiedGreen,
+                    modifier = Modifier.size(22.dp)
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onGrant)
+                        .testTag(testTag)
                 ) {
-                    val w = size.width
-                    val h = size.height
-                    val stripeH = h / 3f
-                    // Black, White, Green horizontal stripes
-                    drawRect(color = Color(0xFF111111), topLeft = Offset.Zero, size = Size(w, stripeH))
-                    drawRect(color = Color.White, topLeft = Offset(0f, stripeH), size = Size(w, stripeH))
-                    drawRect(color = Color(0xFF007A3D), topLeft = Offset(0f, stripeH * 2f), size = Size(w, stripeH))
-                    // Red hoist triangle on the left
-                    val triangle = Path().apply {
-                        moveTo(0f, 0f)
-                        lineTo(w * 0.44f, h / 2f)
-                        lineTo(0f, h)
-                        close()
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        Text(
+                            text = "تفعيل",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
                     }
-                    drawPath(path = triangle, color = Color(0xFFCE1126))
                 }
             }
         }
     }
 }
-

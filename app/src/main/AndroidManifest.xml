@@ -5,22 +5,32 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
-    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <uses-feature
-        android:name="android.hardware.camera.front"
+        android:name="android.hardware.microphone"
         android:required="false" />
 
-    <!-- Required on Android 11+ to open discovered links and developer social profiles -->
+    <!-- Required on Android 11+ to launch installed apps by voice, discover speech recognition services, and open developer links -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -49,15 +59,11 @@
         </activity>
 
         <service
-            android:name=".service.HuntForegroundService"
+            android:name=".voice.VoiceAgentService"
             android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
+            android:foregroundServiceType="microphone" />
 
-        <service
-            android:name=".eye.EyeControlService"
-            android:exported="false"
-            android:foregroundServiceType="camera" />
-
+        <!-- Keeping the existing AccessibilityService class name so users updating on Samsung keep their enabled toggle intact -->
         <service
             android:name=".eye.SaydAccessibilityService"
             android:exported="false"

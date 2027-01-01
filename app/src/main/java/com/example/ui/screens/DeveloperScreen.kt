@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Favorite
@@ -59,6 +61,7 @@ private const val DEVELOPER_TIKTOK_URL = "https://www.tiktok.com/@user4591771145
 
 @Composable
 fun DeveloperScreen(
+    onBack: () -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
     Box(
@@ -82,11 +85,23 @@ fun DeveloperScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = stringResource(R.string.nav_developer),
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("developer_back_button")) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back),
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.nav_developer),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -273,7 +288,7 @@ fun DeveloperScreen(
                         )
 
                         Text(
-                            text = "قررت بدل ما أشتكي من المشكلة أعمل أداة صغيرة ليا أنا الأول تحلها ببساطة. ومن هنا بدأ التطبيق بزرار عائم واحد على حافة الشاشة، وبعدين كل ما أجرّبه بنفسي وأكتشف حاجة ناقصة أو بطيئة أو صعبة، أرجع أصلحها وأطوّرها — من فحص الروابط الحقيقية وحفظها بأسماء واضحة، لحد التحكم بالعين عشان التصفح يبقى أسهل من غير لمس الشاشة.",
+                            text = "قررت بدل ما أشتكي من المشكلة أعمل أداة صغيرة ليا أنا الأول تحلها ببساطة. ومن هنا بدأ التطبيق بزرار عائم واحد على حافة الشاشة، وبعدين كل ما أجرّبه بنفسي وأكتشف حاجة ناقصة أو بطيئة أو صعبة، أرجع أصلحها وأعيد بناءها من الأول — لحد ما قررت أركّز التطبيق كله في فكرة واحدة أقوى وأسرع: إنك تتحكم في موبايلك كله بصوتك وبالعامية، بأوامر فورية ومهام ذكية متعددة الخطوات.",
                             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 27.sp),
                             color = MaterialTheme.colorScheme.onSurface
                         )
